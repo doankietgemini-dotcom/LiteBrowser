@@ -1318,7 +1318,7 @@ public class ScriptInjectorService
 <body>
     {badge}
     <div class='clock' id='clk'>--:--</div>
-    <div class='date' id='dt'>LiteBrowser Personal Edition • 100% Portable Drive D</div>
+    <div class='date' id='dt'>Velok • Siêu nhẹ &amp; Chặn quảng cáo</div>
     <form class='search-wrap' id='sf'>
         <span style='color:#6366F1;font-size:16px;'>🔍</span>
         <input id='q' type='text' placeholder='Tìm kiếm trên {engineLabel}, nhập URL, hoặc gõ !yt / !gh...' autocomplete='off' autofocus />

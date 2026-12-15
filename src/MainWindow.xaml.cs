@@ -33,6 +33,8 @@ public partial class MainWindow : Window
 
     private BrowserProfile? _activeProfile;
     private readonly bool _isGuestMode;
+    private readonly string? _initialUrl;
+    private readonly CancellationTokenSource _urlBridgeCts = new();
 
     private readonly List<BrowserTabItem> _allTabs = new();
     private readonly ObservableCollection<BrowserTabItem> _visibleSpaceTabs = new();
@@ -64,11 +66,12 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _popupBarTimer;
     private readonly DispatcherTimer _notesSaveDebounce;
 
-    public MainWindow(BrowserProfile? activeProfile = null, bool isGuest = false)
+    public MainWindow(BrowserProfile? activeProfile = null, bool isGuest = false, string? initialUrl = null)
     {
         InitializeComponent();
         _activeProfile = activeProfile;
         _isGuestMode = isGuest;
+        _initialUrl = initialUrl;
 
         TabsListBox.ItemsSource = _visibleSpaceTabs;
         FavoritesGrid.ItemsSource = _favorites;
@@ -104,6 +107,7 @@ public partial class MainWindow : Window
         Closing += MainWindow_Closing;
         SourceInitialized += (_, _) => ThemeManagerService.ApplyWindowTitleBarTheme(this, ThemeManagerService.IsDarkActive);
         StateChanged += (_, _) => InvalidateVisual();
+        Activated += (_, _) => UpdateDefaultBrowserStatusUi();
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -179,6 +183,15 @@ public partial class MainWindow : Window
             TabsListBox.SelectedIndex = idxToSelect;
         }
 
+        // Start external URL bridge so clicking links in Zalo/Discord opens a tab in this Velok window
+        DefaultBrowserService.StartUrlBridgeServer(OnExternalUrlReceived, _urlBridgeCts.Token);
+        UpdateDefaultBrowserStatusUi();
+
+        if (!string.IsNullOrWhiteSpace(_initialUrl))
+        {
+            CreateAndSelectTab(_initialUrl, isIncognito: _isGuestMode, spaceId: _activeSpaceId, selectImmediately: true, playSound: false);
+        }
+
         // Pre-warm shared environment in background
         _ = _webEnv.GetEnvironmentAsync();
 
@@ -200,6 +213,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        try { _urlBridgeCts.Cancel(); } catch { }
         ThemeManagerService.ThemeChanged -= OnAppThemeChanged;
         _maintenanceTimer.Stop();
         SaveCurrentSession();
@@ -895,7 +909,7 @@ public partial class MainWindow : Window
 
         RamUsageText.ToolTip =
             $"Tổng RAM trình duyệt: {totalMb} MB\n" +
-            $"• Vỏ LiteBrowser (.NET 10): {shellMb} MB\n" +
+            $"• Vỏ Velok (.NET 10): {shellMb} MB\n" +
             $"• Tiến trình con WebView2 ({childProcs}): {Math.Max(0, totalMb - shellMb)} MB\n" +
             $"• Tab Sống: {activeCount}  |  Đóng băng (❄): {frozenCount}  |  Chưa nạp/Đã xả (○): {unloadedCount}";
     }
@@ -1925,10 +1939,10 @@ public partial class MainWindow : Window
 
     private void UpdateWindowTitle()
     {
-        var tabTitle = string.IsNullOrWhiteSpace(_activeTab?.Title) ? "LiteBrowser" : _activeTab.Title;
+        var tabTitle = string.IsNullOrWhiteSpace(_activeTab?.Title) ? "Velok" : _activeTab.Title;
         var profLabel = _isGuestMode ? "Khách" : (_activeProfile?.Name ?? "Hồ sơ");
         var pinLabel = _storage.Settings.AlwaysOnTop ? " [📌 Ghim nổi]" : "";
-        Title = $"{tabTitle} — {profLabel} • LiteBrowser{pinLabel}";
+        Title = $"{tabTitle} — {profLabel} • Velok{pinLabel}";
     }
 
     // =========================================================================
@@ -1987,7 +2001,8 @@ public partial class MainWindow : Window
             new PaletteEntry { Icon = "🕵️", Title = "Boss Key: Ẩn nhanh xuống khay hệ thống", Subtitle = "Tắt tiếng & ẩn cửa sổ tức thì (Phím toàn cục Alt+Shift+X)", Category = "Bảo mật", Execute = ToggleBossKeyTray },
             new PaletteEntry { Icon = "🔐", Title = "Khóa màn hình trình duyệt bằng mã PIN", Subtitle = "Che toàn bộ tab & tắt tiếng cho tới khi nhập đúng PIN", Category = "Bảo mật", Execute = LockBrowserWithPin },
             new PaletteEntry { Icon = "🔑", Title = "Mở Kho Mật khẩu (Xem / Thêm / Nhập CSV Chrome)", Subtitle = "Quản lý tài khoản & mật khẩu mã hóa chuẩn Windows DPAPI", Category = "Bảo mật", Execute = () => OpenRightDrawer("passwords") },
-            new PaletteEntry { Icon = "👥", Title = "Mở màn hình Chọn tài khoản (Ai đang dùng LiteBrowser?)", Subtitle = "Chuyển đổi, thêm hoặc chỉnh sửa hồ sơ riêng biệt giống Chrome", Category = "Hồ sơ", Execute = OpenProfilePickerWindow },
+            new PaletteEntry { Icon = "👥", Title = "Mở màn hình Chọn tài khoản (Ai đang dùng Velok?)", Subtitle = "Chuyển đổi, thêm hoặc chỉnh sửa hồ sơ riêng biệt giống Chrome", Category = "Hồ sơ", Execute = OpenProfilePickerWindow },
+            new PaletteEntry { Icon = "🌐", Title = "Đặt Velok làm trình duyệt mặc định (Windows)", Subtitle = "Đăng ký Registry và mở Windows Settings → Default apps", Category = "Hệ thống", Execute = () => SetDefaultBrowser_Click(this, new RoutedEventArgs()) },
             new PaletteEntry { Icon = "👤", Title = "Mở cửa sổ Chế độ Khách (Guest mode)", Subtitle = "Phiên duyệt tạm thời, đóng là xóa sạch 100% dữ liệu", Category = "Hồ sơ", Execute = () => SpawnProfileProcess("--guest") },
             new PaletteEntry { Icon = "🔄", Title = "Kiểm tra cập nhật LiteBrowser (Auto-Update)", Subtitle = "Tự động kiểm tra và cài đè bản mới nhất từ GitHub Releases", Category = "Hệ thống", Execute = async () => await RunUpdateCheckAsync(silentIfNoUpdate: false) },
             new PaletteEntry { Icon = "⚙", Title = "Mở Cài đặt, AdBlock & Custom CSS/JS", Subtitle = "Quản lý toàn bộ cấu hình Portable trên ổ D", Category = "Hệ thống", Execute = () => OpenRightDrawer("settings") }
@@ -2579,8 +2594,8 @@ public partial class MainWindow : Window
                 : $"\n\nGhi chú phiên bản:\n{(res.ReleaseNotes.Length > 400 ? res.ReleaseNotes[..400] + "..." : res.ReleaseNotes)}";
 
             var ask = System.Windows.MessageBox.Show(
-                $"Đã có bản cập nhật mới LiteBrowser v{res.LatestVersion} (bản hiện tại: v{res.CurrentVersion}).{notesSnippet}\n\nBạn có muốn tự động tải và cài đè ngay không? (Toàn bộ Hồ sơ, Cookie, Dấu trang được giữ nguyên 100%).",
-                "Cập nhật LiteBrowser mới",
+                $"Đã có bản cập nhật mới Velok v{res.LatestVersion} (bản hiện tại: v{res.CurrentVersion}).{notesSnippet}\n\nBạn có muốn tự động tải và cài đè ngay không? (Toàn bộ Hồ sơ, Cookie, Dấu trang được giữ nguyên 100%).",
+                "Cập nhật Velok mới",
                 System.Windows.MessageBoxButton.YesNo,
                 System.Windows.MessageBoxImage.Information);
 
@@ -2672,7 +2687,7 @@ public partial class MainWindow : Window
         {
             _isBossHidden = true;
             MuteAllTabsForPrivacy();
-            _trayHelper?.ShowInTray("LiteBrowser đang ẩn (Click hoặc Alt+Shift+X để mở lại)");
+            _trayHelper?.ShowInTray("Velok đang ẩn (Click hoặc Alt+Shift+X để mở lại)");
             Hide();
         }
     }
@@ -3555,5 +3570,58 @@ public partial class MainWindow : Window
             candidate = Path.Combine(dir, $"{stem} ({idx++}){ext}");
         } while (File.Exists(candidate));
         return candidate;
+    }
+
+    // =========================================================================
+    // DEFAULT BROWSER REGISTRATION & EXTERNAL URL RECEIVER
+    // =========================================================================
+
+    private void OnExternalUrlReceived(string url)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            try
+            {
+                if (_isBossHidden) RestoreFromBossTray();
+                if (!IsVisible) Show();
+                if (WindowState == WindowState.Minimized)
+                    WindowState = WindowState.Maximized;
+                Activate();
+                Topmost = true;
+                Topmost = _storage.Settings.AlwaysOnTop;
+                CreateAndSelectTab(url, isIncognito: _isGuestMode, spaceId: _activeSpaceId, selectImmediately: true);
+            }
+            catch { }
+        });
+    }
+
+    private void UpdateDefaultBrowserStatusUi()
+    {
+        if (DefaultBrowserStatusText == null || SetDefaultBrowserBtn == null) return;
+        bool isDef = DefaultBrowserService.IsDefaultBrowser();
+        if (isDef)
+        {
+            DefaultBrowserStatusText.Text = "✅ Velok đang là trình duyệt mặc định của Windows!";
+            DefaultBrowserStatusText.Foreground = new SolidColorBrush(ThemeManagerService.IsDarkActive
+                ? Color.FromRgb(52, 211, 153)
+                : Color.FromRgb(5, 150, 105));
+            SetDefaultBrowserBtn.Content = "⚙ Mở Cài đặt Default Apps";
+        }
+        else
+        {
+            DefaultBrowserStatusText.Text = "Velok chưa được đặt làm trình duyệt mặc định";
+            DefaultBrowserStatusText.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+            SetDefaultBrowserBtn.Content = "🌐 Đặt Velok làm trình duyệt mặc định";
+        }
+    }
+
+    private void SetDefaultBrowser_Click(object sender, RoutedEventArgs e)
+    {
+        bool ok = DefaultBrowserService.RegisterInWindowsRegistry();
+        DefaultBrowserService.OpenWindowsDefaultAppsSettings();
+        UpdateDefaultBrowserStatusUi();
+        ShowToast(ok
+            ? "🌐 Đã đăng ký Velok! Bấm 'Set default' trong cửa sổ Windows vừa mở là xong."
+            : "Đã mở Cài đặt Default Apps của Windows — hãy chọn Velok.");
     }
 }

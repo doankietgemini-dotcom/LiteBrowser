@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        Title="LiteBrowser"
+        Title="Velok"
         Icon="pack://application:,,,/Assets/app.ico"
         Width="1120" Height="660"
         MinWidth="680" MinHeight="460"
@@ -480,7 +480,7 @@
                     <!-- Chrome 3-Dot Menu (Crisp Solid Dots) -->
                     <Button x:Name="ToolsHubBtn" Style="{StaticResource ChromeCircleBtn}"
                             Click="ToolsHubBtn_Click"
-                            ToolTip="Menu LiteBrowser (Tiện ích, Split View, Ghi chú, Cài đặt...)">
+                            ToolTip="Menu Velok (Tiện ích, Split View, Ghi chú, Cài đặt...)">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                             <Ellipse Width="3.8" Height="3.8" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,1.4" />
                             <Ellipse Width="3.8" Height="3.8" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,1.4" />
@@ -554,7 +554,7 @@
                             </Canvas>
                         </Viewbox>
                     </Button>
-                    <Button Style="{StaticResource ChromeCircleBtn}" Width="28" Height="28" Margin="2,0,0,0" Foreground="{DynamicResource LbTextSecondary}" Click="ToggleSettingsDrawer_Click" ToolTip="Cài đặt LiteBrowser">
+                    <Button Style="{StaticResource ChromeCircleBtn}" Width="28" Height="28" Margin="2,0,0,0" Foreground="{DynamicResource LbTextSecondary}" Click="ToggleSettingsDrawer_Click" ToolTip="Cài đặt Velok">
                         <Viewbox Width="16" Height="16">
                             <Canvas Width="20" Height="20">
                                 <Path Data="M 10,6.8 A 3.2,3.2 0 1 1 10,13.2 A 3.2,3.2 0 1 1 10,6.8 M 10,2.4 L 10,4.8 M 10,15.2 L 10,17.6 M 2.4,10 L 4.8,10 M 15.2,10 L 17.6,10 M 4.6,4.6 L 6.3,6.3 M 13.7,13.7 L 15.4,15.4 M 15.4,4.6 L 13.7,6.3 M 6.3,13.7 L 4.6,15.4"
@@ -872,6 +872,15 @@
                     <!-- 5. Settings Panel -->
                     <ScrollViewer x:Name="DrawerSettingsPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="12,10" Visibility="Collapsed">
                         <StackPanel>
+                            <TextBlock Text="TRÌNH DUYỆT MẶC ĐỊNH (WINDOWS)" FontSize="11" FontWeight="Bold" Foreground="#0284C7" Margin="0,0,0,6" />
+                            <Border Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="DefaultBrowserStatusText" Text="Chưa đặt Velok làm trình duyệt mặc định" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LbTextPrimary}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                    <Button x:Name="SetDefaultBrowserBtn" Content="🌐 Đặt Velok làm trình duyệt mặc định" Style="{StaticResource AccentPillBtn}" Background="#0284C7" HorizontalAlignment="Left" Padding="11,6" Click="SetDefaultBrowser_Click" />
+                                    <TextBlock Text="Tự đăng ký vào Windows Settings — bạn chỉ cần bấm 'Set default' 1 lần. Bấm link từ Zalo/Discord sẽ tự mở tab mới trong Velok." FontSize="10.5" Foreground="{DynamicResource LbTextMuted}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
                             <TextBlock Text="GIAO DIỆN, TÌM KIẾM &amp; TIẾT KIỆM RAM" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource LbAccentText}" Margin="0,0,0,6" />
                             <Border Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
                                 <StackPanel>

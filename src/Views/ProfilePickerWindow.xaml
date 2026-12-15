@@ -4,7 +4,7 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:models="clr-namespace:LiteBrowser.Models"
         xmlns:views="clr-namespace:LiteBrowser.Views"
-        Title="Ai đang sử dụng LiteBrowser?"
+        Title="Ai đang sử dụng Velok?"
         Icon="pack://application:,,,/Assets/app.ico"
         Width="960" Height="640"
         MinWidth="700" MinHeight="480"
@@ -22,12 +22,12 @@
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="32,20,32,24" MaxWidth="820">
                 <!-- Logo & Heading -->
                 <Image Source="pack://application:,,,/Assets/logo.png" Width="58" Height="58" HorizontalAlignment="Center" Margin="0,0,0,14" RenderOptions.BitmapScalingMode="HighQuality" />
-                <TextBlock Text="Ai đang sử dụng LiteBrowser?"
+                <TextBlock Text="Ai đang sử dụng Velok?"
                            FontSize="26"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource LbTextPrimary}"
                            HorizontalAlignment="Center" />
-                <TextBlock Text="Với hồ sơ riêng của LiteBrowser, bạn có thể tách biệt hoàn toàn tài khoản đăng nhập, cookie, dấu trang, lịch sử và ghi chú cho công việc, học tập hoặc giải trí."
+                <TextBlock Text="Với hồ sơ riêng của Velok, bạn có thể tách biệt hoàn toàn tài khoản đăng nhập, cookie, dấu trang, lịch sử và ghi chú cho công việc, học tập hoặc giải trí."
                            FontSize="13.5"
                            Foreground="{DynamicResource LbTextSecondary}"
                            TextWrapping="Wrap"

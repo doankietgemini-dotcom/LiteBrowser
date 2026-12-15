@@ -22,12 +22,26 @@ public partial class App : Application
         var profileManager = new ProfileManagerService();
         profileManager.Load();
 
-        // Parse optional command-line arguments: --guest | --picker | --profile=<id>
+        // Silently register Velok in HKCU so Windows Default Apps always recognizes it
+        DefaultBrowserService.RegisterInWindowsRegistry();
+
+        // Parse optional command-line arguments: --guest | --picker | --profile=<id> | <url or html path>
         bool forceGuest = e.Args.Any(a => a.Equals("--guest", StringComparison.OrdinalIgnoreCase));
         bool forcePicker = e.Args.Any(a => a.Equals("--picker", StringComparison.OrdinalIgnoreCase));
         string? requestedProfileId = e.Args
             .FirstOrDefault(a => a.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase))
             ?.Substring("--profile=".Length);
+        string? launchUrl = DefaultBrowserService.ExtractLaunchUrlFromArgs(e.Args);
+
+        // If launched by Windows to open an external link (e.g. from Zalo/Discord), forward to running Velok window
+        if (!string.IsNullOrWhiteSpace(launchUrl) && !forceGuest && string.IsNullOrWhiteSpace(requestedProfileId))
+        {
+            if (DefaultBrowserService.TryForwardUrlToRunningInstance(launchUrl))
+            {
+                Shutdown();
+                return;
+            }
+        }
 
         // Pre-apply theme from last active profile (defaults to Light / nền trắng)
         var themeSourceProfile = profileManager.GetByIdOrDefault(requestedProfileId);
@@ -39,7 +53,7 @@ public partial class App : Application
         if (forceGuest)
         {
             PortablePaths.ActivateProfile("guest", isGuest: true);
-            var win = new MainWindow(null, isGuest: true);
+            var win = new MainWindow(null, isGuest: true, initialUrl: launchUrl);
             MainWindow = win;
             win.Show();
             return;
@@ -52,7 +66,18 @@ public partial class App : Application
             profileManager.Save();
 
             PortablePaths.ActivateProfile(target.Id, isGuest: false);
-            var win = new MainWindow(target, isGuest: false);
+            var win = new MainWindow(target, isGuest: false, initialUrl: launchUrl);
+            MainWindow = win;
+            win.Show();
+            return;
+        }
+
+        // If opened with an external URL, jump straight into the last profile without blocking on Profile Picker
+        if (!string.IsNullOrWhiteSpace(launchUrl))
+        {
+            var last = profileManager.GetByIdOrDefault(profileManager.Registry.LastProfileId);
+            PortablePaths.ActivateProfile(last.Id, isGuest: false);
+            var win = new MainWindow(last, isGuest: false, initialUrl: launchUrl);
             MainWindow = win;
             win.Show();
             return;

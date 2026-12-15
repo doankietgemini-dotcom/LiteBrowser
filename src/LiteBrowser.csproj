@@ -8,8 +8,9 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>LiteBrowser</AssemblyName>
-    <Product>LiteBrowser Personal Edition</Product>
-    <Version>1.1.2</Version>
+    <Product>Velok Browser</Product>
+    <AssemblyTitle>Velok</AssemblyTitle>
+    <Version>1.2.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

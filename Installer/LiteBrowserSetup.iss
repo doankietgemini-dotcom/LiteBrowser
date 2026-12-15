@@ -1,9 +1,9 @@
 ﻿; LiteBrowser Windows Installer Script (Inno Setup 6)
 ; Automatically checks & installs .NET 10 Desktop Runtime if missing on target PC
 
-#define MyAppName "LiteBrowser"
-#define MyAppVersion "1.1.2"
-#define MyAppPublisher "LiteBrowser Personal"
+#define MyAppName "Velok"
+#define MyAppVersion "1.2.0"
+#define MyAppPublisher "Velok Browser"
 #define MyAppExeName "LiteBrowser.exe"
 
 [Setup]
@@ -49,7 +49,7 @@ FinishedLabelNoIcons=ÄÃ£ cÃ i Ä‘áº·t xong [name]. Báº¡n cÃ³ th
 FinishedLabel=ÄÃ£ cÃ i Ä‘áº·t xong [name]. Báº¥m Finish Ä‘á»ƒ hoÃ n táº¥t vÃ  tráº£i nghiá»‡m ngay!
 
 [Tasks]
-Name: "desktopicon"; Description: "Táº¡o biá»ƒu tÆ°á»£ng LiteBrowser ngoÃ i mÃ n hÃ¬nh Desktop"; GroupDescription: "Biá»ƒu tÆ°á»£ng nhanh:"
+Name: "desktopicon"; Description: "Tạo biểu tượng Velok ngoài màn hình Desktop"; GroupDescription: "Biểu tượng nhanh:"
 
 [Files]
 Source: "D:\03_Du-An\LiteBrowser\App\LiteBrowser.exe"; DestDir: "{app}"; Flags: ignoreversion

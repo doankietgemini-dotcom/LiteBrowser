@@ -75,7 +75,7 @@ public sealed class TrayIconHelper : IDisposable
         }
     }
 
-    public void ShowInTray(string tooltip = "LiteBrowser (Bấm để mở lại)")
+    public void ShowInTray(string tooltip = "Velok (Bấm để mở lại)")
     {
         if (_isVisible || _hwnd == IntPtr.Zero) return;
 
