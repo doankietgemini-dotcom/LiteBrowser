@@ -1592,24 +1592,12 @@ public partial class MainWindow : FluentWindow
     {
         var menu = new ContextMenu();
 
-        // 1. Reading & Page Viewing
-        var mReader = new System.Windows.Controls.MenuItem { Header = "📖 Chế độ Đọc sạch bài báo (Reader Mode)" };
-        mReader.Click += (_, _) => ToggleReaderMode_Click(this, new RoutedEventArgs());
-        menu.Items.Add(mReader);
-
-        var curDomain = UrlHelper.ExtractDomain(_activeTab?.Url);
-        bool isDomainDark = !string.IsNullOrEmpty(curDomain) && _scripts.ShouldApplyForceDark(curDomain, _storage.Settings);
-        var mForceDark = new System.Windows.Controls.MenuItem
-        {
-            Header = "🌙 Ép nền tối cho trang web này (Force Dark Web)",
-            IsChecked = isDomainDark
-        };
-        mForceDark.Click += (_, _) => ToggleForceDarkDomain_Click(this, new RoutedEventArgs());
-        menu.Items.Add(mForceDark);
-
-        // 2. Video Speed & PiP Submenu
+        // ── NHÓM 1: MEDIA & ÂM THANH ──────────────────────────────────────────
         double curSpeed = _activeTab?.VideoSpeed ?? 1.0;
-        var mVideoSpeed = new System.Windows.Controls.MenuItem { Header = $"⚡ Tốc độ Video ({curSpeed:0.##}x) & Video nổi (PiP)" };
+        int curVol = _activeTab?.VolumeBoostPercent ?? 100;
+        var grpMedia = new System.Windows.Controls.MenuItem { Header = "🎬  Media & Âm thanh" };
+
+        var mVideoSpeed = new System.Windows.Controls.MenuItem { Header = $"⚡ Tốc độ Video ({curSpeed:0.##}x)" };
         double[] speeds = { 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0 };
         foreach (var sp in speeds)
         {
@@ -1627,18 +1615,8 @@ public partial class MainWindow : FluentWindow
             };
             mVideoSpeed.Items.Add(item);
         }
-        mVideoSpeed.Items.Add(new Separator());
-        var pipItem = new System.Windows.Controls.MenuItem { Header = "🖼 Bật / Tắt Video nổi (Picture-in-Picture)" };
-        pipItem.Click += async (_, _) =>
-        {
-            if (_activeTab?.WebView == null) return;
-            ShowToast(await _scripts.TogglePictureInPictureAsync(_activeTab.WebView));
-        };
-        mVideoSpeed.Items.Add(pipItem);
-        menu.Items.Add(mVideoSpeed);
+        grpMedia.Items.Add(mVideoSpeed);
 
-        // 2b. Volume Booster Submenu (50% - 300%)
-        int curVol = _activeTab?.VolumeBoostPercent ?? 100;
         var mVolBoost = new System.Windows.Controls.MenuItem { Header = $"🔊 Tăng âm lượng Web ({curVol}%)" };
         int[] volLevels = { 50, 100, 125, 150, 200, 250, 300 };
         foreach (var lv in volLevels)
@@ -1649,7 +1627,7 @@ public partial class MainWindow : FluentWindow
                 Header = level switch
                 {
                     100 => "100% (Chuẩn mặc định)",
-                    300 => "300% (Tối đa — kèm chống rè)",
+                    300 => "300% (Tối đa — chống rè)",
                     _ => $"{level}%"
                 },
                 IsChecked = curVol == level
@@ -1657,49 +1635,80 @@ public partial class MainWindow : FluentWindow
             vItem.Click += async (_, _) => await ApplyVolumeBoostToTabAsync(_activeTab, level);
             mVolBoost.Items.Add(vItem);
         }
-        menu.Items.Add(mVolBoost);
+        grpMedia.Items.Add(mVolBoost);
 
-        var mTranslate = new System.Windows.Controls.MenuItem { Header = "🌐 Dịch nhanh văn bản đang bôi đen" };
+        grpMedia.Items.Add(new Separator());
+        var pipItem = new System.Windows.Controls.MenuItem { Header = "🖼 Bật / Tắt Video nổi (Picture-in-Picture)" };
+        pipItem.Click += async (_, _) =>
+        {
+            if (_activeTab?.WebView == null) return;
+            ShowToast(await _scripts.TogglePictureInPictureAsync(_activeTab.WebView));
+        };
+        grpMedia.Items.Add(pipItem);
+        menu.Items.Add(grpMedia);
+
+        // ── NHÓM 2: ĐỌC & DỊCH TRANG ──────────────────────────────────────────
+        var grpRead = new System.Windows.Controls.MenuItem { Header = "📖  Đọc & Dịch trang" };
+
+        var mReader = new System.Windows.Controls.MenuItem { Header = "📖 Chế độ Đọc sạch bài báo (Reader Mode)" };
+        mReader.Click += (_, _) => ToggleReaderMode_Click(this, new RoutedEventArgs());
+        grpRead.Items.Add(mReader);
+
+        var curDomain = UrlHelper.ExtractDomain(_activeTab?.Url);
+        bool isDomainDark = !string.IsNullOrEmpty(curDomain) && _scripts.ShouldApplyForceDark(curDomain, _storage.Settings);
+        var mForceDark = new System.Windows.Controls.MenuItem
+        {
+            Header = "🌙 Ép nền tối cho trang web này (Force Dark)",
+            IsChecked = isDomainDark
+        };
+        mForceDark.Click += (_, _) => ToggleForceDarkDomain_Click(this, new RoutedEventArgs());
+        grpRead.Items.Add(mForceDark);
+
+        var mTranslate = new System.Windows.Controls.MenuItem { Header = "🌐 Dịch nhanh đoạn chữ đang bôi đen" };
         mTranslate.Click += (_, _) => QuickTranslate_Click(this, new RoutedEventArgs());
-        menu.Items.Add(mTranslate);
+        grpRead.Items.Add(mTranslate);
+        menu.Items.Add(grpRead);
 
-        var mCleanUrl = new System.Windows.Controls.MenuItem { Header = "🧹 Copy Link sạch bỏ tracking (Ctrl+Shift+C)" };
-        mCleanUrl.Click += (_, _) => CopyCleanUrl_Click(this, new RoutedEventArgs());
-        menu.Items.Add(mCleanUrl);
+        // ── NHÓM 3: CHỤP ẢNH, PDF & CHIA SẺ ───────────────────────────────────
+        var grpCapture = new System.Windows.Controls.MenuItem { Header = "📸  Chụp ảnh, PDF & Chia sẻ" };
 
-        menu.Items.Add(new Separator());
-
-        // 3. Capture, PDF & QR
         var mVisible = new System.Windows.Controls.MenuItem { Header = "📸 Chụp vùng đang xem → Copy Clipboard (Ctrl+Shift+S)" };
         mVisible.Click += async (_, _) => await RunScreenshotAsync(fullPage: false);
-        menu.Items.Add(mVisible);
+        grpCapture.Items.Add(mVisible);
 
         var mFull = new System.Windows.Controls.MenuItem { Header = "📜 Chụp Toàn trang dài (Full Page PNG)" };
         mFull.Click += async (_, _) => await RunScreenshotAsync(fullPage: true);
-        menu.Items.Add(mFull);
+        grpCapture.Items.Add(mFull);
 
-        var mPdf = new System.Windows.Controls.MenuItem { Header = "📄 Xuất trang web ra file PDF (Khổ A4 đầy đủ)" };
+        var mPdf = new System.Windows.Controls.MenuItem { Header = "📄 Xuất trang web ra file PDF (Khổ A4)" };
         mPdf.Click += async (_, _) => await RunExportPdfAsync();
-        menu.Items.Add(mPdf);
+        grpCapture.Items.Add(mPdf);
+
+        grpCapture.Items.Add(new Separator());
 
         var mQr = new System.Windows.Controls.MenuItem { Header = "📱 Tạo mã QR mở trên điện thoại" };
         mQr.Click += (_, _) => OpenQrPopup();
-        menu.Items.Add(mQr);
+        grpCapture.Items.Add(mQr);
 
-        menu.Items.Add(new Separator());
+        var mCleanUrl = new System.Windows.Controls.MenuItem { Header = "🧹 Copy Link sạch bỏ tracking (Ctrl+Shift+C)" };
+        mCleanUrl.Click += (_, _) => CopyCleanUrl_Click(this, new RoutedEventArgs());
+        grpCapture.Items.Add(mCleanUrl);
+        menu.Items.Add(grpCapture);
 
-        // 4. App Theme, Always On Top & Command Palette
-        var mTheme = new System.Windows.Controls.MenuItem { Header = "🎨 Giao diện trình duyệt (Sáng / Tối / Windows)" };
+        // ── NHÓM 4: CỬA SỔ & GIAO DIỆN ────────────────────────────────────────
+        var grpUi = new System.Windows.Controls.MenuItem { Header = "🎨  Giao diện & Cửa sổ" };
+
         var tLight = new System.Windows.Controls.MenuItem { Header = "☀ Nền Sáng (Trắng — Mặc định)", IsChecked = _storage.Settings.ThemeMode == "Light" };
         tLight.Click += (_, _) => SetAppThemeMode("Light");
         var tDark = new System.Windows.Controls.MenuItem { Header = "🌙 Nền Tối (Dark Mode)", IsChecked = _storage.Settings.ThemeMode == "Dark" };
         tDark.Click += (_, _) => SetAppThemeMode("Dark");
         var tSys = new System.Windows.Controls.MenuItem { Header = "💻 Tự động theo hệ thống Windows", IsChecked = _storage.Settings.ThemeMode == "System" };
         tSys.Click += (_, _) => SetAppThemeMode("System");
-        mTheme.Items.Add(tLight);
-        mTheme.Items.Add(tDark);
-        mTheme.Items.Add(tSys);
-        menu.Items.Add(mTheme);
+
+        grpUi.Items.Add(tLight);
+        grpUi.Items.Add(tDark);
+        grpUi.Items.Add(tSys);
+        grpUi.Items.Add(new Separator());
 
         var mTop = new System.Windows.Controls.MenuItem
         {
@@ -1707,9 +1716,12 @@ public partial class MainWindow : FluentWindow
             IsChecked = _storage.Settings.AlwaysOnTop
         };
         mTop.Click += (_, _) => ToggleAlwaysOnTop_Click(this, new RoutedEventArgs());
-        menu.Items.Add(mTop);
+        grpUi.Items.Add(mTop);
+        menu.Items.Add(grpUi);
 
-        var mCmd = new System.Windows.Controls.MenuItem { Header = "⌘ Mở Command Palette tìm nhanh (Ctrl+K)" };
+        // ── TÌM LỆNH NHANH ─────────────────────────────────────────────────────
+        menu.Items.Add(new Separator());
+        var mCmd = new System.Windows.Controls.MenuItem { Header = "⌘  Tìm nhanh mọi lệnh (Command Palette — Ctrl+K)" };
         mCmd.Click += (_, _) => ShowCommandPalette();
         menu.Items.Add(mCmd);
 
