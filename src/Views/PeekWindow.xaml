@@ -1,0 +1,53 @@
+<Window x:Class="LiteBrowser.Views.PeekWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Peek - Xem nhanh Link"
+        Width="980" Height="680"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="{DynamicResource LbBgPopup}"
+        BorderBrush="{DynamicResource LbAccent}"
+        BorderThickness="1.5"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40" CornerRadius="10" GlassFrameThickness="0" ResizeBorderThickness="6" />
+    </WindowChrome.WindowChrome>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="42" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Peek Top Bar -->
+        <Border Grid.Row="0" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorder}" BorderThickness="0,0,0,1" Padding="12,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Background="{DynamicResource LbBgBadge}" CornerRadius="5" Padding="7,3" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <TextBlock Text="👁 PEEK (Shift+Click)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource LbAccentText}" />
+                </Border>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <TextBlock x:Name="TitleLabel" Text="Đang tải xem trước..." FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource LbTextPrimary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="UrlLabel" Text="" FontSize="10.5" Foreground="{DynamicResource LbTextSecondary}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button Content="📋 Copy Link sạch" Style="{StaticResource IconToolBtn}" Margin="0,0,6,0" Click="CopyClean_Click" />
+                    <Button Content="↗ Mở thành Tab chính" Style="{StaticResource AccentPillBtn}" Padding="10,4" Margin="0,0,8,0" Click="PromoteToTab_Click" />
+                    <Button Content="✕" Style="{StaticResource IconToolBtn}" Click="Close_Click" ToolTip="Đóng (Esc) - Xả 100% RAM" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Embedded Disposable WebView2 -->
+        <wv2:WebView2 x:Name="PeekWebView" Grid.Row="1" />
+    </Grid>
+</Window>

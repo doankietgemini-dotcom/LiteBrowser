@@ -1,0 +1,110 @@
+<Window x:Class="LiteBrowser.Views.QuickToolPopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tiện ích nhanh"
+        Width="470" Height="420"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Border Margin="12" Background="{DynamicResource LbBgPopup}" BorderBrush="{DynamicResource LbAccent}" BorderThickness="1.2" CornerRadius="12">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.35" Color="#000000" />
+        </Border.Effect>
+        <Grid Margin="16,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="PopupTitle" Text="🌐 Dịch nhanh" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource LbTextPrimary}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="✕" Style="{StaticResource IconToolBtn}" Click="Close_Click" />
+            </Grid>
+
+            <!-- Mode 1: Quick Translate -->
+            <Grid x:Name="TranslatePanel" Grid.Row="1" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBox x:Name="SourceTextBox"
+                         Grid.Row="0"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto"
+                         Background="{DynamicResource LbBgInput}"
+                         Foreground="{DynamicResource LbTextPrimary}"
+                         BorderBrush="{DynamicResource LbBorder}"
+                         Padding="10,8"
+                         FontSize="13" />
+
+                <Grid Grid.Row="1" Margin="0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="LangDirectionLabel" Text="Tự động nhận diện (Anh/Nhật/Trung... ↔ Việt)" FontSize="11.5" Foreground="{DynamicResource LbTextSecondary}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="Dịch → Việt" Style="{StaticResource AccentPillBtn}" Padding="10,5" Margin="0,0,6,0" Click="TranslateToVi_Click" />
+                    <Button Grid.Column="2" Content="Dịch → Anh" Style="{StaticResource AccentPillBtn}" Background="#475569" Padding="10,5" Click="TranslateToEn_Click" />
+                </Grid>
+
+                <TextBox x:Name="TranslatedTextBox"
+                         Grid.Row="2"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto"
+                         Background="{DynamicResource LbBgCardAlt}"
+                         Foreground="{DynamicResource LbTextPrimary}"
+                         BorderBrush="{DynamicResource LbBorder}"
+                         Padding="10,8"
+                         FontSize="13.5" />
+
+                <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                    <Button x:Name="CopyTranslatedBtn" Content="📋 Copy bản dịch" Style="{StaticResource AccentPillBtn}" Background="#10B981" Click="CopyTranslated_Click" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Mode 2: QR Code Generator -->
+            <Grid x:Name="QrPanel" Grid.Row="1" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="{DynamicResource LbBorder}" BorderThickness="1" CornerRadius="10" Width="210" Height="210" Padding="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Image x:Name="QrImageView" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                </Border>
+
+                <TextBox x:Name="QrTextInput"
+                         Grid.Row="1"
+                         Background="{DynamicResource LbBgInput}"
+                         Foreground="{DynamicResource LbTextPrimary}"
+                         BorderBrush="{DynamicResource LbBorder}"
+                         Padding="10,7"
+                         FontSize="12"
+                         Margin="0,10"
+                         TextChanged="QrTextInput_TextChanged" />
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button Content="📋 Copy Link sạch" Style="{StaticResource AccentPillBtn}" Margin="0,0,8,0" Click="CopyQrText_Click" />
+                    <Button Content="💾 Lưu ảnh QR (.png)" Style="{StaticResource AccentPillBtn}" Background="#0D9488" Click="SaveQrPng_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

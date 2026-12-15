@@ -1,0 +1,10 @@
+# Privacy & Build Artifacts — NEVER commit personal browser data, cookies, profiles, or binaries!
+Data/
+App/
+src/bin/
+src/obj/
+Installer/*.exe
+Installer/*.bmp
+*.user
+*.suo
+.vs/

@@ -1,0 +1,918 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Web;
+using LiteBrowser.Helpers;
+using LiteBrowser.Models;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace LiteBrowser.Services;
+
+public class ScriptInjectorService
+{
+    private const string ReadabilityCdnUrl = "https://unpkg.com/@mozilla/readability@0.5.0/Readability.js";
+    private static readonly HttpClient SharedHttp = CreateHttpClient();
+    private string? _cachedReadabilityJs;
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteBrowser/1.0");
+        return client;
+    }
+
+    /// <summary>
+    /// Base bridge script injected once per WebView:
+    /// - Shift+Click on link -> posts 'peekUrl' to open quick Peek Preview modal without tab clutter
+    /// - YouTube SPA navigation watcher -> posts 'ytVideo' for C# SponsorBlock & ReturnYouTubeDislike
+    /// - Background tab autoplay blocker when requested
+    /// </summary>
+    public static string GetBootstrapBridgeScript() => @"
+(() => {
+    if (window.__liteBrowserBootstrapped) return;
+    window.__liteBrowserBootstrapped = true;
+
+    // 1. Shift + Click link => Peek Preview
+    document.addEventListener('click', (e) => {
+        if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.button !== 0) return;
+        const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a) return;
+        const href = a.href;
+        if (!href || href.startsWith('javascript:') || href.startsWith('#')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        window.chrome?.webview?.postMessage(JSON.stringify({ type: 'peekUrl', url: href }));
+    }, true);
+
+    // 2. YouTube video ID watcher & Smart Ad Fast-Skip (SPA-aware)
+    if (location.hostname.includes('youtube.com')) {
+        let lastVid = '';
+        let adMutedByUs = false;
+        let wasMutedBeforeAd = false;
+
+        const checkYt = () => {
+            try {
+                const u = new URL(location.href);
+                const vid = u.pathname === '/watch' ? (u.searchParams.get('v') || '') : '';
+                if (vid && vid !== lastVid) {
+                    lastVid = vid;
+                    window.chrome?.webview?.postMessage(JSON.stringify({ type: 'ytVideo', videoId: vid }));
+                }
+
+                if (window.__lbAdBlockEnabled === false) return;
+
+                const player = document.getElementById('movie_player');
+                const video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+                const isAd = player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'));
+
+                if (isAd && video) {
+                    if (!adMutedByUs) {
+                        wasMutedBeforeAd = video.muted;
+                        adMutedByUs = true;
+                    }
+                    video.muted = true;
+                    if (video.playbackRate < 15) video.playbackRate = 16.0;
+                    if (isFinite(video.duration) && video.duration > 0.3 && video.currentTime < video.duration - 0.15) {
+                        video.currentTime = video.duration - 0.05;
+                    }
+                    const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[id^=""skip-button""]');
+                    if (skipBtn) skipBtn.click();
+                } else if (adMutedByUs && video) {
+                    adMutedByUs = false;
+                    video.muted = wasMutedBeforeAd;
+                    video.playbackRate = window.__lbUserVideoSpeed || 1.0;
+                }
+            } catch {}
+        };
+        window.addEventListener('yt-navigate-finish', checkYt);
+        setInterval(checkYt, 350);
+        setTimeout(checkYt, 500);
+    }
+})();";
+
+    public async Task ApplyPageEnhancementsAsync(
+        WebView2 webView,
+        AppSettings settings,
+        IReadOnlyList<UserScriptRule> userScripts,
+        double tabVideoSpeed,
+        bool isBackgroundTab)
+    {
+        if (webView.CoreWebView2 == null) return;
+        var url = webView.Source?.AbsoluteUri ?? webView.CoreWebView2.Source ?? "";
+        var domain = UrlHelper.ExtractDomain(url);
+        if (string.IsNullOrEmpty(domain)) return;
+
+        // 1. Force Dark Web (per-domain override aware)
+        bool shouldDark = ShouldApplyForceDark(domain, settings);
+        await SetForceDarkOnPageAsync(webView, shouldDark);
+
+        // 2. YouTube Shorts visibility & Ad-Element CSS hiding
+        if (domain.Contains("youtube.com", StringComparison.OrdinalIgnoreCase))
+        {
+            await ApplyYouTubeShortsFilterAsync(webView, settings.HideYouTubeShorts);
+            await ApplyYouTubeAdHidingAsync(webView, settings.AdBlockEnabled);
+        }
+
+        // 3. Background tab autoplay prevention
+        if (isBackgroundTab && settings.BlockBackgroundAutoplay)
+        {
+            const string pauseBgMedia = @"document.querySelectorAll('video, audio').forEach(m => { if (!m.paused) m.pause(); });";
+            try { await webView.CoreWebView2.ExecuteScriptAsync(pauseBgMedia); } catch { }
+        }
+
+        // 4. Re-apply custom video speed if != 1.0
+        if (Math.Abs(tabVideoSpeed - 1.0) > 0.01)
+        {
+            await SetVideoSpeedAsync(webView, tabVideoSpeed, showToast: false);
+        }
+
+        // 5. Custom User CSS / JS rules matching domain
+        foreach (var rule in userScripts)
+        {
+            if (!rule.IsEnabled) continue;
+            if (!MatchesDomainPattern(domain, rule.DomainPattern)) continue;
+
+            if (!string.IsNullOrWhiteSpace(rule.Css))
+            {
+                var cssJson = JsonSerializer.Serialize(rule.Css);
+                var ruleIdJson = JsonSerializer.Serialize("lb-us-" + rule.Id);
+                var injectCss = $@"
+(() => {{
+    let el = document.getElementById({ruleIdJson});
+    if (!el) {{
+        el = document.createElement('style');
+        el.id = {ruleIdJson};
+        (document.head || document.documentElement).appendChild(el);
+    }}
+    el.textContent = {cssJson};
+}})();";
+                try { await webView.CoreWebView2.ExecuteScriptAsync(injectCss); } catch { }
+            }
+
+            if (!string.IsNullOrWhiteSpace(rule.Js))
+            {
+                try { await webView.CoreWebView2.ExecuteScriptAsync(rule.Js); } catch { }
+            }
+        }
+    }
+
+    public bool ShouldApplyForceDark(string domain, AppSettings settings)
+    {
+        if (string.IsNullOrEmpty(domain)) return false;
+        if (settings.DisabledDarkDomains.Contains(domain)) return false;
+        if (settings.ForceDarkDomains.Contains(domain)) return true;
+        return settings.GlobalForceDarkWeb;
+    }
+
+    public async Task SetForceDarkOnPageAsync(WebView2 webView, bool enable)
+    {
+        if (webView.CoreWebView2 == null) return;
+
+        string js = enable
+            ? @"
+(() => {
+    const id = '__lb_force_dark';
+    if (document.getElementById(id)) return true;
+    // Detect if page already uses a dark background natively
+    const bg = getComputedStyle(document.body || document.documentElement).backgroundColor;
+    const m = bg && bg.match(/\d+/g);
+    if (m && m.length >= 3) {
+        const r = +m[0], g = +m[1], b = +m[2], a = m.length >= 4 ? +m[3] : 1;
+        if (a > 0.2 && (0.299*r + 0.587*g + 0.114*b) < 75) return false;
+    }
+    const s = document.createElement('style');
+    s.id = id;
+    s.textContent = `
+        html { filter: invert(0.91) hue-rotate(180deg) !important; background-color: #121212 !important; color-scheme: dark !important; }
+        img, video, picture, canvas, svg, iframe, embed, object, [style*='background-image'] {
+            filter: invert(1) hue-rotate(180deg) !important;
+        }
+    `;
+    (document.head || document.documentElement).appendChild(s);
+    return true;
+})();"
+            : @"
+(() => {
+    const el = document.getElementById('__lb_force_dark');
+    if (el) el.remove();
+    return false;
+})();";
+
+        try { await webView.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public async Task ApplyYouTubeAdHidingAsync(WebView2 webView, bool adBlockEnabled)
+    {
+        if (webView.CoreWebView2 == null) return;
+        string js = adBlockEnabled
+            ? @"
+(() => {
+    window.__lbAdBlockEnabled = true;
+    let s = document.getElementById('__lb_yt_ad_css');
+    if (!s) {
+        s = document.createElement('style');
+        s.id = '__lb_yt_ad_css';
+        s.textContent = `
+            #player-ads,
+            ytd-companion-slot-renderer,
+            ytd-action-companion-ad-renderer,
+            ytd-ad-slot-renderer,
+            ytd-in-feed-ad-layout-renderer,
+            ytd-banner-promo-renderer,
+            #masthead-ad,
+            ytd-promoted-sparkles-web-renderer,
+            ytd-display-ad-renderer,
+            .ytp-ad-overlay-container,
+            .ytp-ad-image-overlay,
+            .ytp-ad-text-overlay { display: none !important; }
+        `;
+        (document.head || document.documentElement).appendChild(s);
+    }
+})();"
+            : @"(() => { window.__lbAdBlockEnabled = false; document.getElementById('__lb_yt_ad_css')?.remove(); })();";
+
+        try { await webView.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public async Task ApplyYouTubeShortsFilterAsync(WebView2 webView, bool hideShorts)
+    {
+        if (webView.CoreWebView2 == null) return;
+        string js = hideShorts
+            ? @"
+(() => {
+    let s = document.getElementById('__lb_hide_shorts');
+    if (!s) {
+        s = document.createElement('style');
+        s.id = '__lb_hide_shorts';
+        s.textContent = `
+            ytd-rich-shelf-renderer[is-shorts],
+            ytd-reel-shelf-renderer,
+            ytd-guide-entry-renderer a[title='Shorts'],
+            ytd-mini-guide-entry-renderer[aria-label='Shorts'],
+            ytm-shorts-lockup-view-model-v2,
+            ytm-shorts-lockup-view-model { display: none !important; }
+        `;
+        (document.head || document.documentElement).appendChild(s);
+    }
+})();"
+            : @"(() => { document.getElementById('__lb_hide_shorts')?.remove(); })();";
+
+        try { await webView.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public async Task HandleYouTubeEnhancementsAsync(WebView2 webView, string videoId, AppSettings settings)
+    {
+        if (webView.CoreWebView2 == null || string.IsNullOrWhiteSpace(videoId)) return;
+
+        // 1. SponsorBlock segments via official public API (fetched from C# to bypass page CSP)
+        if (settings.SponsorBlockEnabled)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var categories = Uri.EscapeDataString("[\"sponsor\",\"selfpromo\",\"interaction\"]");
+                    var apiUrl = $"https://sponsor.ajayyy.com/api/skipSegments?videoID={Uri.EscapeDataString(videoId)}&categories={categories}";
+                    using var resp = await SharedHttp.GetAsync(apiUrl);
+                    if (!resp.IsSuccessStatusCode) return;
+
+                    var json = await resp.Content.ReadAsStringAsync();
+                    await webView.Dispatcher.InvokeAsync(async () =>
+                    {
+                        if (webView.CoreWebView2 == null) return;
+                        var inject = $@"
+(() => {{
+    const segments = {json};
+    window.__lbSponsorSegments = Array.isArray(segments) ? segments.map(s => s.segment).filter(Boolean) : [];
+    if (window.__lbSponsorTimer) clearInterval(window.__lbSponsorTimer);
+    window.__lbSponsorTimer = setInterval(() => {{
+        const v = document.querySelector('video');
+        if (!v || !window.__lbSponsorSegments) return;
+        for (const [start, end] of window.__lbSponsorSegments) {{
+            if (v.currentTime >= start && v.currentTime < end - 0.4) {{
+                v.currentTime = end;
+                const toast = document.createElement('div');
+                toast.textContent = '⏭ SponsorBlock: Đã bỏ qua đoạn quảng cáo tài trợ';
+                toast.style.cssText = 'position:fixed;bottom:72px;right:24px;z-index:999999;background:rgba(16,185,129,0.92);color:#fff;padding:8px 14px;border-radius:8px;font:600 13px Segoe UI,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.4);pointer-events:none;';
+                document.body.appendChild(toast);
+                setTimeout(() => toast.remove(), 2400);
+                break;
+            }}
+        }}
+    }}, 800);
+}})();";
+                        try { await webView.CoreWebView2.ExecuteScriptAsync(inject); } catch { }
+                    });
+                }
+                catch { }
+            });
+        }
+
+        // 2. Return YouTube Dislike via official public API
+        if (settings.ReturnYouTubeDislikeEnabled)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var apiUrl = $"https://returnyoutubedislikeapi.com/votes?videoId={Uri.EscapeDataString(videoId)}";
+                    using var resp = await SharedHttp.GetAsync(apiUrl);
+                    if (!resp.IsSuccessStatusCode) return;
+
+                    var raw = await resp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(raw);
+                    if (!doc.RootElement.TryGetProperty("dislikes", out var dProp)) return;
+                    long dislikes = dProp.GetInt64();
+                    string formatted = FormatCompactCount(dislikes);
+                    var labelJson = JsonSerializer.Serialize(formatted);
+
+                    await webView.Dispatcher.InvokeAsync(async () =>
+                    {
+                        if (webView.CoreWebView2 == null) return;
+                        var inject = $@"
+(() => {{
+    let tries = 0;
+    const applyDislike = () => {{
+        const btn = document.querySelector('dislike-view-model button, #segmented-dislike-button button');
+        if (!btn) {{
+            if (++tries < 12) setTimeout(applyDislike, 600);
+            return;
+        }}
+        let badge = btn.querySelector('.__lb_ryd');
+        if (!badge) {{
+            badge = document.createElement('span');
+            badge.className = '__lb_ryd';
+            badge.style.cssText = 'margin-left:6px;font-size:13px;font-weight:500;';
+            btn.appendChild(badge);
+        }}
+        badge.textContent = {labelJson};
+    }};
+    applyDislike();
+}})();";
+                        try { await webView.CoreWebView2.ExecuteScriptAsync(inject); } catch { }
+                    });
+                }
+                catch { }
+            });
+        }
+    }
+
+    public async Task SetVideoSpeedAsync(WebView2 webView, double speed, bool showToast = true)
+    {
+        if (webView.CoreWebView2 == null) return;
+        string speedStr = speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        string toastJs = showToast
+            ? $@"
+    const t = document.createElement('div');
+    t.textContent = '⚡ Tốc độ Video: {speedStr}x';
+    t.style.cssText = 'position:fixed;top:24px;right:24px;z-index:2147483647;background:rgba(15,23,42,0.92);color:#38BDF8;border:1px solid rgba(56,189,248,0.4);padding:8px 14px;border-radius:8px;font:600 13px Segoe UI,sans-serif;pointer-events:none;';
+    document.body?.appendChild(t);
+    setTimeout(() => t.remove(), 1400);"
+            : "";
+
+        string js = $@"
+(() => {{
+    window.__lbUserVideoSpeed = {speedStr};
+    const vids = document.querySelectorAll('video, audio');
+    vids.forEach(v => {{ v.playbackRate = {speedStr}; }});
+    {toastJs}
+    return vids.length;
+}})();";
+        try { await webView.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public async Task<string> TogglePictureInPictureAsync(WebView2 webView)
+    {
+        if (webView.CoreWebView2 == null) return "Chưa có trang web hoạt động.";
+        const string js = @"
+(async () => {
+    try {
+        if (document.pictureInPictureElement) {
+            await document.exitPictureInPicture();
+            return 'exited';
+        }
+        const vids = Array.from(document.querySelectorAll('video'));
+        const target = vids.find(v => !v.paused && v.readyState >= 2) || vids[0];
+        if (!target) return 'no-video';
+        target.removeAttribute('disablePictureInPicture');
+        await target.requestPictureInPicture();
+        return 'entered';
+    } catch (e) {
+        return 'error:' + e.message;
+    }
+})();";
+        try
+        {
+            var res = await webView.CoreWebView2.ExecuteScriptAsync(js);
+            if (res.Contains("no-video")) return "Không tìm thấy video nào trên trang hiện tại.";
+            if (res.Contains("entered")) return "Đã bật cửa sổ Video nổi (Picture-in-Picture)!";
+            if (res.Contains("exited")) return "Đã thoát chế độ Video nổi.";
+            return "Trình phát trên trang này chặn hoặc chưa sẵn sàng PiP.";
+        }
+        catch
+        {
+            return "Không thể bật Picture-in-Picture trên trang này.";
+        }
+    }
+
+    public async Task<bool> ToggleReaderModeAsync(WebView2 webView, bool defaultDarkTheme = false)
+    {
+        if (webView.CoreWebView2 == null) return false;
+
+        // 1. Check if reader iframe is already open -> close cleanly and restore Force Dark if it was paused
+        var checkRaw = await webView.CoreWebView2.ExecuteScriptAsync(@"
+(() => {
+    const frame = document.getElementById('__lb_reader_iframe');
+    if (frame) {
+        frame.remove();
+        document.documentElement.style.overflow = '';
+        if (window.__lbPausedForceDark) {
+            window.__lbPausedForceDark.disabled = false;
+            window.__lbPausedForceDark = null;
+        }
+        return 'closed';
+    }
+    return 'open';
+})();");
+        if (checkRaw.Contains("closed")) return false;
+
+        // 2. Load Mozilla Readability.js cleanly into window.__LB_Readability (isolated from host webpack/AMD)
+        var readabilityJs = await EnsureReadabilityJsAsync();
+        if (!string.IsNullOrEmpty(readabilityJs))
+        {
+            try
+            {
+                var safeWrapped = $@"
+(() => {{
+    if (typeof window.__LB_Readability === 'function') return;
+    try {{
+        const exports = {{}};
+        const module = {{ exports }};
+        {readabilityJs}
+        window.__LB_Readability = (typeof Readability === 'function' ? Readability : (module.exports?.Readability || module.exports));
+    }} catch {{}}
+}})();";
+                await webView.CoreWebView2.ExecuteScriptAsync(safeWrapped);
+            }
+            catch { }
+        }
+
+        string initialTheme = defaultDarkTheme ? "dark" : "light";
+
+        string readerOverlayJs = $@"
+(() => {{
+    const initialTheme = '{initialTheme}';
+
+    // Helper: resolve relative URL to absolute URL
+    const absUrl = (u) => {{
+        if (!u) return '';
+        try {{ return new URL(u, location.href).href; }} catch {{ return u; }}
+    }};
+
+    // Step A: Clone document and fix lazy images + strip noise BEFORE extraction
+    const docClone = document.cloneNode(true);
+    const noiseSelector = [
+        'script','style','noscript','iframe','form','button','input','select','textarea','svg','canvas',
+        'nav','footer','aside','[role=""navigation""]','[role=""banner""]','[role=""complementary""]','[aria-hidden=""true""]',
+        '.ads','.advertisement','.ad-box','.ad-container','[class*=""banner""]','[id*=""banner""]',
+        '.box-tinlienquan','.related-news','.related','.box-category','.comment','.comments','#comment','#comments',
+        '.social','.share','.breadcrumb','.tags','.tag-list','.author-box','.recommend','.sidebar'
+    ].join(',');
+
+    docClone.querySelectorAll('img').forEach(img => {{
+        const realSrc = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src') || img.getAttribute('data-actualsrc') || img.getAttribute('src');
+        if (realSrc && !realSrc.startsWith('data:image/gif') && !realSrc.startsWith('data:image/svg')) {{
+            img.setAttribute('src', absUrl(realSrc));
+        }} else {{
+            img.remove();
+        }}
+        img.removeAttribute('srcset');
+        img.removeAttribute('loading');
+    }});
+
+    docClone.querySelectorAll('a[href]').forEach(a => {{
+        a.setAttribute('href', absUrl(a.getAttribute('href')));
+    }});
+
+    let title = (document.querySelector('h1')?.innerText || document.title || '').trim();
+    let byline = '';
+    let rawHtml = '';
+
+    // Try Mozilla Readability first
+    const ReadabilityCtor = window.__LB_Readability || (typeof Readability === 'function' ? Readability : null);
+    if (typeof ReadabilityCtor === 'function') {{
+        try {{
+            const parsed = new ReadabilityCtor(docClone.cloneNode(true), {{ charThreshold: 120 }}).parse();
+            if (parsed && parsed.content && (parsed.textContent || '').trim().length >= 160) {{
+                title = (parsed.title || title).trim();
+                byline = (parsed.byline || '').trim();
+                rawHtml = parsed.content;
+            }}
+        }} catch {{}}
+    }}
+
+    // Fallback extractor tuned for Vietnamese news & blogs (VnExpress, Tuổi Trẻ, Dân Trí, Kenh14, GenK, Medium...)
+    if (!rawHtml) {{
+        docClone.querySelectorAll(noiseSelector).forEach(e => e.remove());
+        const selectors = [
+            '.fck_detail', '.detail-content', '.singular-content', '.article__body',
+            '.article-content', '.content-detail', '.entry-content', '.post-content',
+            'article', '[role=""main""]', 'main'
+        ];
+        let best = null;
+        let bestLen = 0;
+        for (const sel of selectors) {{
+            const el = docClone.querySelector(sel);
+            if (el) {{
+                const len = (el.textContent || '').trim().length;
+                if (len > bestLen) {{ best = el; bestLen = len; }}
+            }}
+        }}
+        if (!best || bestLen < 120) {{
+            // Pick container with largest aggregate <p> text length
+            let maxP = 0;
+            docClone.querySelectorAll('div, section').forEach(el => {{
+                let sum = 0;
+                el.querySelectorAll(':scope > p').forEach(p => sum += (p.textContent || '').trim().length);
+                if (sum > maxP) {{ maxP = sum; best = el; }}
+            }});
+        }}
+        best = best || docClone.body;
+        rawHtml = best ? best.innerHTML : '';
+    }}
+
+    // Step B: Deep-clean HTML to eliminate broken host styles/colors/overlapping elements
+    const sandbox = document.createElement('div');
+    sandbox.innerHTML = rawHtml;
+    sandbox.querySelectorAll(noiseSelector).forEach(e => e.remove());
+    sandbox.querySelectorAll('*').forEach(el => {{
+        const tag = el.tagName.toLowerCase();
+        // Keep only safe semantic attributes
+        const keepHref = tag === 'a' ? el.getAttribute('href') : null;
+        const keepSrc = tag === 'img' ? el.getAttribute('src') : null;
+        const keepAlt = tag === 'img' ? el.getAttribute('alt') : null;
+        while (el.attributes.length > 0) el.removeAttribute(el.attributes[0].name);
+        if (keepHref) {{ el.setAttribute('href', keepHref); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener'); }}
+        if (keepSrc) el.setAttribute('src', keepSrc);
+        if (keepAlt) el.setAttribute('alt', keepAlt);
+    }});
+
+    // Remove empty leaf nodes
+    sandbox.querySelectorAll('p, div, span').forEach(el => {{
+        if (!el.querySelector('img, table, pre, code, ul, ol') && !(el.textContent || '').trim()) {{
+            el.remove();
+        }}
+    }});
+
+    const cleanBodyHtml = sandbox.innerHTML;
+    const esc = (s) => (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/""/g,'&quot;');
+
+    // Pause Force Dark CSS while Reader Mode is open so iframe is NEVER inverted
+    const fd = document.getElementById('__lb_force_dark');
+    if (fd && !fd.disabled) {{
+        fd.disabled = true;
+        window.__lbPausedForceDark = fd;
+    }}
+
+    // Step C: Build 100% CSS-isolated srcdoc document inside a fullscreen iframe
+    const srcDoc = `<!DOCTYPE html>
+<html lang=""vi"">
+<head>
+<meta charset=""utf-8"">
+<meta name=""viewport"" content=""width=device-width, initial-scale=1"">
+<base href=""${{esc(location.href)}}"">
+<style>
+    :root {{
+        --bg: #FFFFFF; --fg: #1E293B; --muted: #64748B; --bar: rgba(248,250,252,0.92);
+        --border: #E2E8F0; --link: #2563EB; --code-bg: #F1F5F9; --btn-bg: #FFFFFF;
+    }}
+    body.sepia {{
+        --bg: #FBF4E4; --fg: #3B2F2F; --muted: #7C6A58; --bar: rgba(246,236,214,0.94);
+        --border: #E5D4B3; --link: #9A3412; --code-bg: #F2E5C9; --btn-bg: #FBF4E4;
+    }}
+    body.dark {{
+        --bg: #13161F; --fg: #E2E8F0; --muted: #94A3B8; --bar: rgba(22,27,40,0.92);
+        --border: #262F45; --link: #60A5FA; --code-bg: #1E2436; --btn-bg: #1C2233;
+    }}
+    * {{ box-sizing: border-box; }}
+    html, body {{
+        margin: 0; padding: 0; background: var(--bg); color: var(--fg);
+        font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+        transition: background .15s, color .15s;
+        -webkit-font-smoothing: antialiased;
+    }}
+    body.serif #article-wrap {{ font-family: Georgia, 'Times New Roman', serif; }}
+    #toolbar {{
+        position: sticky; top: 0; z-index: 99;
+        background: var(--bar); border-bottom: 1px solid var(--border);
+        backdrop-filter: blur(12px);
+        padding: 10px 20px;
+        display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }}
+    .brand {{ font-weight: 700; font-size: 13.5px; color: var(--fg); }}
+    .controls {{ display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }}
+    button {{
+        padding: 5px 11px; border-radius: 7px; border: 1px solid var(--border);
+        background: var(--btn-bg); color: var(--fg); font-size: 12.5px; font-weight: 600;
+        cursor: pointer; font-family: 'Segoe UI', sans-serif;
+    }}
+    button:hover {{ opacity: 0.85; }}
+    button.close {{ background: #EF4444; color: #fff; border-color: #EF4444; }}
+    #article-wrap {{
+        max-width: 760px; margin: 32px auto 80px; padding: 0 24px;
+        font-size: 18px; line-height: 1.82; word-break: break-word;
+    }}
+    h1.doc-title {{
+        font-size: 1.85em; line-height: 1.32; margin: 0 0 10px; font-weight: 700;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+    }}
+    .meta {{ font-size: 0.84em; color: var(--muted); margin-bottom: 28px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }}
+    #content p {{ margin: 0 0 1.15em; }}
+    #content h2, #content h3, #content h4 {{ margin: 1.5em 0 0.6em; line-height: 1.35; }}
+    #content img {{ max-width: 100%; height: auto; display: block; margin: 18px auto; border-radius: 8px; }}
+    #content figure {{ margin: 20px 0; text-align: center; }}
+    #content figcaption {{ font-size: 0.85em; color: var(--muted); margin-top: 6px; }}
+    #content a {{ color: var(--link); text-decoration: underline; text-underline-offset: 2px; }}
+    #content blockquote {{ border-left: 3.5px solid #6366F1; margin: 18px 0; padding: 8px 16px; background: var(--code-bg); border-radius: 0 8px 8px 0; }}
+    #content pre {{ background: var(--code-bg); padding: 14px; border-radius: 8px; overflow-x: auto; font-size: 0.88em; line-height: 1.55; }}
+    #content code {{ background: var(--code-bg); padding: 2px 5px; border-radius: 4px; font-size: 0.9em; }}
+    #content ul, #content ol {{ padding-left: 1.5em; margin: 0 0 1.15em; }}
+    #content li {{ margin-bottom: 0.45em; }}
+    #content table {{ width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 0.92em; }}
+    #content th, #content td {{ border: 1px solid var(--border); padding: 8px 10px; text-align: left; }}
+</style>
+</head>
+<body class=""${{initialTheme === 'dark' ? 'dark' : ''}}"">
+    <div id=""toolbar"">
+        <span class=""brand"">📖 Chế độ Đọc sạch</span>
+        <div class=""controls"">
+            <button id=""b-dec"">A-</button>
+            <button id=""b-inc"">A+</button>
+            <button id=""b-font"">Đổi Font</button>
+            <button id=""b-light"">☀ Sáng</button>
+            <button id=""b-sepia"">📜 Giấy vàng</button>
+            <button id=""b-dark"">🌙 Tối</button>
+            <button id=""b-close"" class=""close"">✕ Đóng (Esc)</button>
+        </div>
+    </div>
+    <article id=""article-wrap"">
+        <h1 class=""doc-title"">${{esc(title)}}</h1>
+        <div class=""meta"">${{esc(byline ? byline + '  •  ' : '')}}${{esc(location.hostname)}}</div>
+        <div id=""content"">${{cleanBodyHtml}}</div>
+    </article>
+<script>
+    let sz = 18;
+    const wrap = document.getElementById('article-wrap');
+    document.getElementById('b-dec').onclick = () => {{ sz = Math.max(14, sz - 2); wrap.style.fontSize = sz + 'px'; }};
+    document.getElementById('b-inc').onclick = () => {{ sz = Math.min(30, sz + 2); wrap.style.fontSize = sz + 'px'; }};
+    document.getElementById('b-font').onclick = () => document.body.classList.toggle('serif');
+    document.getElementById('b-light').onclick = () => {{ document.body.classList.remove('dark','sepia'); }};
+    document.getElementById('b-sepia').onclick = () => {{ document.body.classList.remove('dark'); document.body.classList.add('sepia'); }};
+    document.getElementById('b-dark').onclick = () => {{ document.body.classList.remove('sepia'); document.body.classList.add('dark'); }};
+    const closeMe = () => window.parent.postMessage('__lb_close_reader', '*');
+    document.getElementById('b-close').onclick = closeMe;
+    document.addEventListener('keydown', e => {{ if (e.key === 'Escape') closeMe(); }});
+<\/script>
+</body>
+</html>`;
+
+    const iframe = document.createElement('iframe');
+    iframe.id = '__lb_reader_iframe';
+    iframe.style.cssText = 'position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;border:none!important;z-index:2147483647!important;margin:0!important;padding:0!important;background:#fff!important;';
+    iframe.srcdoc = srcDoc;
+
+    const closeParent = () => {{
+        const f = document.getElementById('__lb_reader_iframe');
+        if (f) f.remove();
+        document.documentElement.style.overflow = '';
+        if (window.__lbPausedForceDark) {{
+            window.__lbPausedForceDark.disabled = false;
+            window.__lbPausedForceDark = null;
+        }}
+    }};
+
+    window.addEventListener('message', function onMsg(ev) {{
+        if (ev.data === '__lb_close_reader') {{
+            closeParent();
+            window.removeEventListener('message', onMsg);
+        }}
+    }});
+
+    document.documentElement.style.overflow = 'hidden';
+    document.body.appendChild(iframe);
+    return true;
+}})();";
+
+        await webView.CoreWebView2.ExecuteScriptAsync(readerOverlayJs);
+        return true;
+    }
+
+    public async Task<string> GetSelectedTextAsync(WebView2? webView)
+    {
+        if (webView?.CoreWebView2 == null) return "";
+        try
+        {
+            var raw = await webView.CoreWebView2.ExecuteScriptAsync("window.getSelection()?.toString() || ''");
+            return JsonSerializer.Deserialize<string>(raw) ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private async Task<string> EnsureReadabilityJsAsync()
+    {
+        if (!string.IsNullOrEmpty(_cachedReadabilityJs)) return _cachedReadabilityJs;
+
+        if (File.Exists(PortablePaths.ReadabilityJsFile))
+        {
+            try
+            {
+                _cachedReadabilityJs = await File.ReadAllTextAsync(PortablePaths.ReadabilityJsFile, Encoding.UTF8);
+                return _cachedReadabilityJs;
+            }
+            catch { }
+        }
+
+        try
+        {
+            var js = await SharedHttp.GetStringAsync(ReadabilityCdnUrl);
+            if (!string.IsNullOrWhiteSpace(js) && js.Contains("Readability"))
+            {
+                await File.WriteAllTextAsync(PortablePaths.ReadabilityJsFile, js, Encoding.UTF8);
+                _cachedReadabilityJs = js;
+                return js;
+            }
+        }
+        catch { }
+
+        return "";
+    }
+
+    private static bool MatchesDomainPattern(string domain, string? pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern) || pattern.Trim() == "*") return true;
+        foreach (var part in pattern.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var p = part.Trim().TrimStart('*', '.').ToLowerInvariant();
+            if (string.IsNullOrEmpty(p)) continue;
+            if (domain.Equals(p, StringComparison.OrdinalIgnoreCase) ||
+                domain.EndsWith("." + p, StringComparison.OrdinalIgnoreCase) ||
+                domain.Contains(p, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static string FormatCompactCount(long num)
+    {
+        if (num >= 1_000_000) return $"{num / 1_000_000.0:0.#}Tr";
+        if (num >= 1_000) return $"{num / 1_000.0:0.#}N";
+        return num.ToString();
+    }
+
+    public static string BuildNewTabHtml(string searchEngine, IEnumerable<FavoriteTile> favorites, bool isIncognito, bool isDark)
+    {
+        var tilesSb = new StringBuilder();
+        foreach (var fav in favorites)
+        {
+            var safeTitle = HttpUtility.HtmlEncode(fav.Title);
+            var safeUrl = HttpUtility.HtmlAttributeEncode(fav.Url);
+            var safeLetter = HttpUtility.HtmlEncode(fav.ShortLabel);
+            var safeColor = HttpUtility.HtmlAttributeEncode(string.IsNullOrWhiteSpace(fav.AccentHex) ? "#4F46E5" : fav.AccentHex);
+            tilesSb.Append($@"
+                <a class='tile' href='{safeUrl}'>
+                    <div class='tile-icon' style='background:{safeColor}1F;color:{safeColor};border:1px solid {safeColor}44;'>{safeLetter}</div>
+                    <div class='tile-label'>{safeTitle}</div>
+                </a>");
+        }
+
+        string badge = isIncognito
+            ? "<div class='incog'>🔒 CHẾ ĐỘ ẨN DANH — Không lưu Cookie, Lịch sử hay Phiên duyệt web</div>"
+            : "";
+
+        string engineLabel = HttpUtility.HtmlEncode(searchEngine);
+
+        string bodyBg = isDark ? "radial-gradient(circle at 50% 18%, #1A2138 0%, #0D1018 70%)" : "radial-gradient(circle at 50% 12%, #EEF2FF 0%, #FFFFFF 65%)";
+        string fg = isDark ? "#F1F5F9" : "#0F172A";
+        string muted = isDark ? "#94A3B8" : "#64748B";
+        string searchBg = isDark ? "rgba(22, 27, 42, 0.92)" : "#FFFFFF";
+        string searchBorder = isDark ? "#2D3652" : "#CBD5E1";
+        string searchShadow = isDark ? "0 12px 32px rgba(0,0,0,0.35)" : "0 8px 28px rgba(15,23,42,0.08)";
+        string tileBg = isDark ? "rgba(22, 27, 42, 0.72)" : "#FFFFFF";
+        string tileBorder = isDark ? "#232B42" : "#E2E8F0";
+        string tileHoverBg = isDark ? "#1E253A" : "#F8FAFC";
+        string chipBg = isDark ? "rgba(255,255,255,0.05)" : "#F1F5F9";
+        string chipBorder = isDark ? "rgba(255,255,255,0.09)" : "#E2E8F0";
+        string chipBold = isDark ? "#A5B4FC" : "#4338CA";
+        string incogStyle = isDark ? "background:#2E1065;border:1px solid #7C3AED;color:#DDD6FE;" : "background:#F3E8FF;border:1px solid #9333EA;color:#581C87;";
+
+        return $@"<!DOCTYPE html>
+<html lang='vi'>
+<head>
+<meta charset='utf-8'>
+<title>Tab mới</title>
+<style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+        background: {bodyBg};
+        color: {fg};
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 20px;
+        user-select: none;
+    }}
+    .clock {{ font-size: 62px; font-weight: 700; letter-spacing: -1.5px; color: {fg}; line-height: 1.05; }}
+    .date {{ font-size: 14px; color: {muted}; margin-top: 6px; margin-bottom: 26px; }}
+    .incog {{ {incogStyle} padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 600; margin-bottom: 20px; }}
+    .search-wrap {{
+        width: 100%; max-width: 580px;
+        background: {searchBg};
+        border: 1px solid {searchBorder};
+        border-radius: 14px;
+        padding: 6px 8px 6px 16px;
+        display: flex; align-items: center; gap: 10px;
+        box-shadow: {searchShadow};
+        transition: border-color .15s;
+    }}
+    .search-wrap:focus-within {{ border-color: #4F46E5; }}
+    .search-wrap input {{
+        flex: 1; background: transparent; border: none; outline: none;
+        color: {fg}; font-size: 15px; padding: 8px 0;
+    }}
+    .search-wrap button {{
+        background: #4F46E5; color: #fff; border: none; border-radius: 10px;
+        padding: 9px 16px; font-weight: 600; font-size: 13px; cursor: pointer;
+    }}
+    .search-wrap button:hover {{ opacity: 0.92; }}
+    .tiles {{
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+        gap: 12px;
+        width: 100%; max-width: 580px;
+        margin-top: 28px;
+    }}
+    .tile {{
+        background: {tileBg};
+        border: 1px solid {tileBorder};
+        border-radius: 12px;
+        padding: 14px 10px;
+        text-decoration: none;
+        color: {fg};
+        display: flex; flex-direction: column; align-items: center; gap: 8px;
+        transition: transform .12s, background .12s, border-color .12s;
+    }}
+    .tile:hover {{ transform: translateY(-2px); background: {tileHoverBg}; border-color: #6366F1; }}
+    .tile-icon {{ width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; }}
+    .tile-label {{ font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }}
+    .shortcuts {{
+        margin-top: 36px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 660px;
+    }}
+    .chip {{ background: {chipBg}; border: 1px solid {chipBorder}; border-radius: 7px; padding: 4px 10px; font-size: 11.5px; color: {muted}; }}
+    .chip b {{ color: {chipBold}; font-weight: 600; }}
+</style>
+</head>
+<body>
+    {badge}
+    <div class='clock' id='clk'>--:--</div>
+    <div class='date' id='dt'>LiteBrowser Personal Edition • 100% Portable Drive D</div>
+    <form class='search-wrap' id='sf'>
+        <span style='color:#6366F1;font-size:16px;'>🔍</span>
+        <input id='q' type='text' placeholder='Tìm kiếm trên {engineLabel}, nhập URL, hoặc gõ !yt / !gh...' autocomplete='off' autofocus />
+        <button type='submit'>{engineLabel}</button>
+    </form>
+    <div class='tiles'>{tilesSb}</div>
+    <div class='shortcuts'>
+        <span class='chip'><b>Ctrl+K</b> Command Palette</span>
+        <span class='chip'><b>Ctrl+B</b> Thu gọn Tab dọc</span>
+        <span class='chip'><b>Shift+Click</b> Xem nhanh Link (Peek)</span>
+        <span class='chip'><b>Ctrl+Shift+S</b> Chụp màn hình</span>
+        <span class='chip'><b>Ctrl+Shift+M</b> Ghi chú nhanh</span>
+        <span class='chip'><b>Alt+Shift+X</b> Boss Key ẩn nhanh</span>
+    </div>
+<script>
+    function tick() {{
+        const now = new Date();
+        document.getElementById('clk').textContent = now.toLocaleTimeString('vi-VN', {{ hour: '2-digit', minute: '2-digit' }});
+        document.getElementById('dt').textContent = now.toLocaleDateString('vi-VN', {{ weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }}) + '  •  Portable Drive D';
+    }}
+    tick(); setInterval(tick, 5000);
+    document.getElementById('sf').addEventListener('submit', (e) => {{
+        e.preventDefault();
+        const v = document.getElementById('q').value.trim();
+        if (v) window.chrome?.webview?.postMessage(JSON.stringify({{ type: 'newtabSearch', query: v }}));
+    }});
+</script>
+</body>
+</html>";
+    }
+}

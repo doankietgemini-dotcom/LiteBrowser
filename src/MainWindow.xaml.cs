@@ -1,0 +1,2834 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using LiteBrowser.Helpers;
+using LiteBrowser.Models;
+using LiteBrowser.Services;
+using LiteBrowser.Views;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Wpf.Ui.Controls;
+
+namespace LiteBrowser;
+
+public partial class MainWindow : FluentWindow
+{
+    private readonly StorageService _storage = new();
+    private readonly ProfileManagerService _profileManager = new();
+    private readonly AdBlockService _adBlock = new();
+    private readonly WebViewEnvironmentService _webEnv = new();
+    private readonly ScriptInjectorService _scripts = new();
+    private readonly VideoDownloaderService _videoDownloader = new();
+
+    private BrowserProfile? _activeProfile;
+    private readonly bool _isGuestMode;
+
+    private readonly List<BrowserTabItem> _allTabs = new();
+    private readonly ObservableCollection<BrowserTabItem> _visibleSpaceTabs = new();
+    private readonly ObservableCollection<FavoriteTile> _favorites = new();
+    private readonly ObservableCollection<DownloadTaskItem> _downloads = new();
+    private readonly ObservableCollection<UserScriptRule> _userScriptsObservable = new();
+    private readonly Stack<(string Title, string Url, string SpaceId)> _recentlyClosed = new();
+
+    private string _activeSpaceId = "personal";
+    private BrowserTabItem? _activeTab;
+    private BrowserTabItem? _splitTab;
+    private bool _isSplitViewActive;
+    private bool _isFullScreenF11;
+    private WindowState _preFullScreenState = WindowState.Normal;
+    private string _activeDrawerMode = "";
+    private bool _isLibraryShowingBookmarks = true;
+    private bool _isSuppressingSettingEvents;
+    private bool _isBossHidden;
+    private bool _isPinLocked;
+    private readonly Dictionary<string, bool> _preLockMuteStates = new();
+
+    private WebView2? _sidePanelWebView;
+    private TrayIconHelper? _trayHelper;
+    private readonly DispatcherTimer _maintenanceTimer;
+    private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _notesSaveDebounce;
+
+    public MainWindow(BrowserProfile? activeProfile = null, bool isGuest = false)
+    {
+        InitializeComponent();
+        _activeProfile = activeProfile;
+        _isGuestMode = isGuest;
+
+        TabsListBox.ItemsSource = _visibleSpaceTabs;
+        FavoritesGrid.ItemsSource = _favorites;
+        DownloadsListBox.ItemsSource = _downloads;
+        UserScriptsList.ItemsSource = _userScriptsObservable;
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.0) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            ToastBar.Visibility = Visibility.Collapsed;
+        };
+
+        _notesSaveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _notesSaveDebounce.Tick += (_, _) =>
+        {
+            _notesSaveDebounce.Stop();
+            _storage.SaveNotes(NotesEditorBox.Text);
+        };
+
+        // Runs every 5 seconds for live RAM meter & background tab auto-freeze check
+        _maintenanceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _maintenanceTimer.Tick += async (_, _) => await OnMaintenanceTickAsync();
+
+        Loaded += MainWindow_Loaded;
+        Closing += MainWindow_Closing;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        _profileManager.Load();
+        if (!_isGuestMode && _activeProfile == null)
+        {
+            _activeProfile = _profileManager.GetByIdOrDefault(PortablePaths.ActiveProfileId);
+        }
+        UpdateProfilePillVisual();
+
+        _storage.LoadAll();
+        _adBlock.Initialize();
+
+        _trayHelper = new TrayIconHelper(
+            this,
+            onRestoreRequested: RestoreFromBossTray,
+            onBossKeyToggle: ToggleBossKeyTray);
+
+        foreach (var rule in _storage.UserScripts)
+            _userScriptsObservable.Add(rule);
+
+        NotesEditorBox.Text = _storage.LoadNotes();
+        ThemeManagerService.ThemeChanged += OnAppThemeChanged;
+        ThemeManagerService.ApplyTheme(_storage.Settings.ThemeMode);
+        SyncSettingsToUi();
+        ApplySidebarCompactVisual(_storage.Settings.SidebarCompact);
+        ApplyAlwaysOnTopVisual(_storage.Settings.AlwaysOnTop);
+
+        // Restore session or create initial tab
+        var session = _storage.LoadSession();
+        foreach (var fav in session.Favorites.Count > 0 ? session.Favorites : StorageService.CreateDefaultFavorites())
+            _favorites.Add(fav);
+
+        _activeSpaceId = string.IsNullOrWhiteSpace(session.ActiveSpaceId) ? "personal" : session.ActiveSpaceId;
+
+        if (!_isGuestMode && _storage.Settings.RestoreSessionOnStartup && session.Tabs.Count > 0)
+        {
+            foreach (var saved in session.Tabs)
+            {
+                // Lazy Load! Do NOT create WebView2 instances yet => 0 MB RAM for background tabs!
+                var tab = new BrowserTabItem
+                {
+                    Title = saved.Title,
+                    Url = saved.Url,
+                    SpaceId = string.IsNullOrWhiteSpace(saved.SpaceId) ? "personal" : saved.SpaceId,
+                    IsPinned = saved.IsPinned,
+                    SleepState = TabSleepState.Unloaded
+                };
+                _allTabs.Add(tab);
+            }
+        }
+
+        if (!_allTabs.Any(t => t.SpaceId == _activeSpaceId))
+        {
+            _allTabs.Add(new BrowserTabItem
+            {
+                Title = _isGuestMode ? "Tab Khách" : "Tab mới",
+                Url = _storage.Settings.HomePage,
+                SpaceId = _activeSpaceId,
+                IsIncognito = _isGuestMode,
+                SleepState = TabSleepState.Unloaded
+            });
+        }
+
+        RefreshSpaceVisuals();
+
+        int idxToSelect = Math.Clamp(session.SelectedTabIndex, 0, Math.Max(0, _visibleSpaceTabs.Count - 1));
+        if (_visibleSpaceTabs.Count > 0)
+        {
+            TabsListBox.SelectedIndex = idxToSelect;
+        }
+
+        // Pre-warm shared environment in background
+        _ = _webEnv.GetEnvironmentAsync();
+
+        // Check if PIN lock is configured on startup? Only lock when user triggers Lock or restores from Boss Key if PIN set
+        _maintenanceTimer.Start();
+        UpdateRamMeter();
+        UpdateAdBlockBadge();
+
+        // Silent background Auto-Update check (runs 4s after startup -> 0ms startup impact)
+        if (_storage.Settings.CheckUpdateOnStartup && !string.IsNullOrWhiteSpace(_storage.Settings.UpdateGitHubRepo))
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(4000);
+                await Dispatcher.InvokeAsync(async () => await RunUpdateCheckAsync(silentIfNoUpdate: true));
+            });
+        }
+    }
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        ThemeManagerService.ThemeChanged -= OnAppThemeChanged;
+        _maintenanceTimer.Stop();
+        SaveCurrentSession();
+
+        try { _trayHelper?.Dispose(); } catch { }
+        try { _sidePanelWebView?.Dispose(); } catch { }
+
+        foreach (var tab in _allTabs)
+        {
+            try { tab.WebView?.Dispose(); } catch { }
+        }
+
+        if (_isGuestMode)
+        {
+            PortablePaths.CleanupGuestDirectory();
+        }
+    }
+
+    private void SaveCurrentSession()
+    {
+        if (_isGuestMode) return;
+        var session = new SessionData
+        {
+            ActiveSpaceId = _activeSpaceId,
+            SelectedTabIndex = Math.Max(0, TabsListBox.SelectedIndex),
+            Favorites = _favorites.ToList(),
+            Tabs = _allTabs
+                .Where(t => !t.IsIncognito) // Never persist Incognito tabs to disk!
+                .Select(t => new SavedTabState
+                {
+                    Title = t.Title,
+                    Url = t.Url,
+                    SpaceId = t.SpaceId,
+                    IsPinned = t.IsPinned
+                })
+                .ToList()
+        };
+        _storage.SaveSession(session);
+        _storage.SaveSettings();
+    }
+
+    // =========================================================================
+    // SPACES & TAB MANAGEMENT (LAZY LOAD + TRY-SUSPEND + UNLOAD 0 MB)
+    // =========================================================================
+
+    private void RefreshSpaceVisuals()
+    {
+        string spaceLabel = _activeSpaceId switch
+        {
+            "work" => "💼 Công việc",
+            "study" => "📚 Học tập",
+            _ => "🏠 Cá nhân"
+        };
+        string accentHex = _activeSpaceId switch
+        {
+            "work" => "#10B981",
+            "study" => "#F59E0B",
+            _ => "#6366F1"
+        };
+
+        SpaceHeaderBadge.Text = $"  •  {spaceLabel}";
+        var accentBrush = (SolidColorBrush)new BrushConverter().ConvertFromString(accentHex)!;
+        var idleBg = (Brush)(Application.Current.TryFindResource("LbBgCard") ?? Brushes.Transparent);
+        var idleFg = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+
+        SpacePersonalBtn.Background = _activeSpaceId == "personal" ? accentBrush : idleBg;
+        SpacePersonalBtn.Foreground = _activeSpaceId == "personal" ? Brushes.White : idleFg;
+        SpaceWorkBtn.Background = _activeSpaceId == "work" ? accentBrush : idleBg;
+        SpaceWorkBtn.Foreground = _activeSpaceId == "work" ? Brushes.White : idleFg;
+        SpaceStudyBtn.Background = _activeSpaceId == "study" ? accentBrush : idleBg;
+        SpaceStudyBtn.Foreground = _activeSpaceId == "study" ? Brushes.White : idleFg;
+
+        _visibleSpaceTabs.Clear();
+        foreach (var t in _allTabs.Where(t => t.SpaceId == _activeSpaceId))
+        {
+            _visibleSpaceTabs.Add(t);
+        }
+    }
+
+    private BrowserTabItem CreateAndSelectTab(string url, bool isIncognito = false, string? spaceId = null, bool selectImmediately = true)
+    {
+        if (_isGuestMode) isIncognito = true;
+        var targetSpace = spaceId ?? _activeSpaceId;
+        var tab = new BrowserTabItem
+        {
+            Title = isIncognito ? "Tab Ẩn danh" : "Tab mới",
+            Url = string.IsNullOrWhiteSpace(url) ? _storage.Settings.HomePage : url,
+            SpaceId = targetSpace,
+            IsIncognito = isIncognito,
+            SleepState = TabSleepState.Unloaded,
+            LastActiveUtc = DateTime.UtcNow
+        };
+
+        _allTabs.Add(tab);
+        if (targetSpace == _activeSpaceId)
+        {
+            _visibleSpaceTabs.Add(tab);
+            if (selectImmediately)
+            {
+                TabsListBox.SelectedItem = tab;
+            }
+        }
+
+        SaveCurrentSession();
+        return tab;
+    }
+
+    private async Task ActivateTabInPrimaryHostAsync(BrowserTabItem tab)
+    {
+        _activeTab = tab;
+        tab.LastActiveUtc = DateTime.UtcNow;
+
+        // If this tab was currently sitting in Split View right side, detach it from right side first
+        if (_isSplitViewActive && _splitTab == tab)
+        {
+            CloseSplitViewInternal();
+        }
+
+        // Hide all other WebViews in PrimaryWebHost so background tabs can suspend
+        foreach (UIElement child in PrimaryWebHost.Children)
+        {
+            child.Visibility = Visibility.Collapsed;
+        }
+
+        UrlTextBox.Text = (tab.Url == "about:blank" || tab.Url == "lite://newtab") ? "" : tab.Url;
+        UpdateBookmarkStarVisual();
+        UpdateNavigationButtonsState();
+        UpdateAdBlockBadge();
+        UpdateVideoSpeedButtonText();
+
+        if (tab.WebView == null || !tab.IsWebViewInitialized)
+        {
+            LoadingTabBanner.Visibility = Visibility.Visible;
+            await EnsureTabWebViewCreatedAsync(tab, PrimaryWebHost);
+            LoadingTabBanner.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            AttachWebViewToHost(tab.WebView, PrimaryWebHost);
+            tab.WebView.Visibility = Visibility.Visible;
+            if (tab.WebView.CoreWebView2 != null && tab.WebView.CoreWebView2.IsSuspended)
+            {
+                tab.WebView.CoreWebView2.Resume();
+            }
+            tab.SleepState = TabSleepState.Active;
+        }
+
+        UpdateNavigationButtonsState();
+    }
+
+    private async Task EnsureTabWebViewCreatedAsync(BrowserTabItem tab, Grid targetHost)
+    {
+        if (tab.WebView != null && tab.IsWebViewInitialized)
+        {
+            AttachWebViewToHost(tab.WebView, targetHost);
+            tab.WebView.Visibility = Visibility.Visible;
+            tab.SleepState = TabSleepState.Active;
+            return;
+        }
+
+        var wv = new WebView2
+        {
+            DefaultBackgroundColor = ThemeManagerService.IsDarkActive
+                ? System.Drawing.Color.FromArgb(255, 17, 21, 32)
+                : System.Drawing.Color.White,
+            Visibility = Visibility.Visible
+        };
+
+        tab.WebView = wv;
+        AttachWebViewToHost(wv, targetHost);
+
+        try
+        {
+            await _webEnv.InitializeWebViewAsync(wv, tab.IsIncognito);
+            var env = await _webEnv.GetEnvironmentAsync();
+            tab.IsWebViewInitialized = true;
+            tab.SleepState = TabSleepState.Active;
+
+            var core = wv.CoreWebView2;
+            ApplyWebViewPreferredColorScheme(core);
+
+            // Inject lightweight bridge script before every document runs
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(ScriptInjectorService.GetBootstrapBridgeScript());
+
+            // Network-level Ad & Tracker Blocker (100% synchronous response assignment -> zero COM race!)
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                if (!_storage.Settings.AdBlockEnabled) return;
+                if (args.ResourceContext == CoreWebView2WebResourceContext.Document &&
+                    string.Equals(args.Request.Uri, core.Source, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (_adBlock.ShouldBlock(args.Request.Uri, core.Source))
+                {
+                    args.Response = env.CreateWebResourceResponse(Stream.Null, 403, "Blocked", "Content-Type: text/plain");
+                    _ = Dispatcher.InvokeAsync(() =>
+                    {
+                        tab.BlockedAdsCount++;
+                        if (tab == _activeTab) UpdateAdBlockBadge();
+                    });
+                }
+            };
+
+            // Intercept target="_blank" & popups cleanly inside our browser
+            core.NewWindowRequested += (_, args) =>
+            {
+                args.Handled = true;
+                var targetUri = args.Uri;
+                if (string.IsNullOrWhiteSpace(targetUri)) return;
+
+                // Block ad-domain popups automatically!
+                if (_storage.Settings.AdBlockEnabled && _adBlock.ShouldBlock(targetUri, core.Source))
+                {
+                    Dispatcher.InvokeAsync(() => ShowToast("🛡 Đã chặn cửa sổ popup quảng cáo!"));
+                    return;
+                }
+
+                Dispatcher.InvokeAsync(() =>
+                {
+                    CreateAndSelectTab(targetUri, isIncognito: tab.IsIncognito, spaceId: tab.SpaceId, selectImmediately: true);
+                });
+            };
+
+            // Native Download integration -> routes directly into Portable Data\Downloads Drawer!
+            core.DownloadStarting += (_, args) =>
+            {
+                args.Handled = true;
+                var op = args.DownloadOperation;
+                var fileName = Path.GetFileName(args.ResultFilePath);
+                var destDir = string.IsNullOrWhiteSpace(_storage.Settings.DownloadsDirectory)
+                    ? PortablePaths.DefaultDownloadsDir
+                    : _storage.Settings.DownloadsDirectory;
+                Directory.CreateDirectory(destDir);
+
+                var destPath = GetUniquePath(Path.Combine(destDir, fileName));
+                args.ResultFilePath = destPath;
+
+                var dlTask = new DownloadTaskItem
+                {
+                    FileName = Path.GetFileName(destPath),
+                    SourceUrl = op.Uri,
+                    TargetPath = destPath,
+                    StatusText = "Đang tải tệp...",
+                    CancelAction = () => { try { op.Cancel(); } catch { } }
+                };
+
+                _downloads.Insert(0, dlTask);
+                ShowToast($"⬇ Bắt đầu tải: {dlTask.FileName}");
+
+                op.BytesReceivedChanged += (_, _) =>
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        long rec = op.BytesReceived;
+                        long tot = (long)(op.TotalBytesToReceive ?? 0);
+                        if (tot > 0)
+                        {
+                            double pct = rec * 100.0 / tot;
+                            dlTask.ProgressPercent = pct;
+                            dlTask.StatusText = $"{rec / 1024} / {tot / 1024} KB ({pct:F0}%)";
+                        }
+                        else
+                        {
+                            dlTask.StatusText = $"Đã tải {rec / 1024} KB";
+                        }
+                    });
+                };
+
+                op.StateChanged += (_, _) =>
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (op.State == CoreWebView2DownloadState.Completed)
+                        {
+                            dlTask.ProgressPercent = 100;
+                            dlTask.IsCompleted = true;
+                            dlTask.StatusText = "Hoàn tất";
+                            ShowToast($"✅ Đã tải xong: {dlTask.FileName}");
+                        }
+                        else if (op.State == CoreWebView2DownloadState.Interrupted)
+                        {
+                            dlTask.IsFailed = true;
+                            dlTask.StatusText = $"Gián đoạn ({op.InterruptReason})";
+                        }
+                    });
+                };
+            };
+
+            // Lifecycle & UI sync events
+            core.NavigationStarting += (_, args) =>
+            {
+                tab.IsLoading = true;
+                tab.IsReaderMode = false;
+                if (tab == _activeTab)
+                {
+                    ReloadBtn.Content = "✕";
+                    if (!UrlTextBox.IsKeyboardFocusWithin && !args.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && args.Uri != "about:blank")
+                        UrlTextBox.Text = args.Uri;
+                }
+            };
+
+            core.SourceChanged += (_, _) =>
+            {
+                var src = core.Source;
+                if (!string.IsNullOrWhiteSpace(src))
+                {
+                    if (src == "about:blank")
+                    {
+                        tab.Url = "lite://newtab";
+                        if (tab == _activeTab && !UrlTextBox.IsKeyboardFocusWithin)
+                            UrlTextBox.Text = "";
+                    }
+                    else
+                    {
+                        tab.Url = src;
+                        if (tab == _activeTab && !UrlTextBox.IsKeyboardFocusWithin)
+                            UrlTextBox.Text = src;
+                        if (tab == _splitTab && !SplitUrlBox.IsKeyboardFocusWithin)
+                            SplitUrlBox.Text = src;
+                    }
+                    if (tab == _activeTab)
+                        UpdateBookmarkStarVisual();
+                }
+                UpdateNavigationButtonsState();
+            };
+
+            core.FaviconChanged += async (_, _) =>
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(core.FaviconUri))
+                    {
+                        tab.Favicon = null;
+                        return;
+                    }
+                    using var favStream = await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
+                    if (favStream == null) return;
+                    using var ms = new MemoryStream();
+                    await favStream.CopyToAsync(ms);
+                    if (ms.Length == 0) return;
+                    ms.Position = 0;
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    tab.Favicon = bmp;
+                }
+                catch { }
+            };
+
+            core.DocumentTitleChanged += (_, _) =>
+            {
+                tab.Title = core.DocumentTitle;
+                if (tab == _activeTab)
+                {
+                    Title = $"{tab.Title} — LiteBrowser";
+                }
+                if (!tab.IsIncognito)
+                {
+                    _storage.AddHistory(tab.Title, tab.Url);
+                }
+            };
+
+            core.IsDocumentPlayingAudioChanged += (_, _) =>
+            {
+                tab.IsPlayingAudio = core.IsDocumentPlayingAudio;
+            };
+
+            core.IsMutedChanged += (_, _) =>
+            {
+                tab.IsMuted = core.IsMuted;
+            };
+
+            core.NavigationCompleted += async (_, _) =>
+            {
+                tab.IsLoading = false;
+                if (tab == _activeTab) ReloadBtn.Content = "↻";
+                UpdateNavigationButtonsState();
+
+                bool isBg = tab != _activeTab && tab != _splitTab;
+                await _scripts.ApplyPageEnhancementsAsync(
+                    wv,
+                    _storage.Settings,
+                    _storage.UserScripts,
+                    tab.VideoSpeed,
+                    isBg);
+            };
+
+            // Bridge messages from page JS (Shift+Click Peek & YouTube SponsorBlock/Dislike)
+            core.WebMessageReceived += async (_, args) =>
+            {
+                try
+                {
+                    var raw = args.TryGetWebMessageAsString();
+                    if (string.IsNullOrWhiteSpace(raw)) return;
+                    using var doc = JsonDocument.Parse(raw);
+                    var type = doc.RootElement.TryGetProperty("type", out var tp) ? tp.GetString() : "";
+
+                    if (type == "peekUrl" && doc.RootElement.TryGetProperty("url", out var uProp))
+                    {
+                        var peekUrl = uProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(peekUrl))
+                        {
+                            OpenPeekPreview(peekUrl!);
+                        }
+                    }
+                    else if (type == "ytVideo" && doc.RootElement.TryGetProperty("videoId", out var vProp))
+                    {
+                        var vid = vProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(vid))
+                        {
+                            await _scripts.HandleYouTubeEnhancementsAsync(wv, vid!, _storage.Settings);
+                        }
+                    }
+                    else if (type == "newtabSearch" && doc.RootElement.TryGetProperty("query", out var qProp))
+                    {
+                        var query = qProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(query))
+                        {
+                            NavigateTab(tab, query!);
+                        }
+                    }
+                }
+                catch { }
+            };
+
+            // Fullscreen HTML5 Video support (e.g. YouTube fullscreen button!)
+            core.ContainsFullScreenElementChanged += (_, _) =>
+            {
+                bool htmlFs = core.ContainsFullScreenElement;
+                if (htmlFs != _isFullScreenF11)
+                {
+                    ToggleFullScreenMode(htmlFs);
+                }
+            };
+
+            core.IsMuted = tab.IsMuted;
+            NavigateCoreToTabUrl(core, tab);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Lỗi khởi tạo WebView2: {ex.Message}");
+        }
+    }
+
+    private static void AttachWebViewToHost(WebView2 wv, Grid targetHost)
+    {
+        if (wv.Parent is Panel oldParent)
+        {
+            if (ReferenceEquals(oldParent, targetHost)) return;
+            oldParent.Children.Remove(wv);
+        }
+        targetHost.Children.Add(wv);
+    }
+
+    public async Task FreezeTabAsync(BrowserTabItem tab)
+    {
+        if (tab == _activeTab || tab == _splitTab) return;
+        if (tab.WebView?.CoreWebView2 == null || !tab.IsWebViewInitialized) return;
+        if (tab.SleepState == TabSleepState.Frozen) return;
+
+        // Do not auto-freeze tabs actively playing music/podcast unless user muted them
+        if (tab.WebView.CoreWebView2.IsDocumentPlayingAudio && !tab.IsMuted) return;
+
+        try
+        {
+            tab.WebView.Visibility = Visibility.Collapsed;
+            bool ok = await tab.WebView.CoreWebView2.TrySuspendAsync();
+            if (ok)
+            {
+                tab.SleepState = TabSleepState.Frozen;
+            }
+        }
+        catch { }
+    }
+
+    public void UnloadTabRam(BrowserTabItem tab)
+    {
+        if (tab == _activeTab)
+        {
+            ShowToast("Không thể xả tab đang xem trực tiếp — hãy chuyển sang tab khác trước.");
+            return;
+        }
+
+        if (tab == _splitTab)
+        {
+            CloseSplitViewInternal();
+        }
+
+        if (tab.WebView != null)
+        {
+            if (tab.WebView.Parent is Panel p) p.Children.Remove(tab.WebView);
+            try { tab.WebView.Dispose(); } catch { }
+            tab.WebView = null;
+        }
+
+        tab.IsWebViewInitialized = false;
+        tab.IsLoading = false;
+        tab.IsPlayingAudio = false;
+        tab.SleepState = TabSleepState.Unloaded;
+        UpdateRamMeter();
+    }
+
+    private void CloseTab(BrowserTabItem tab)
+    {
+        if (!tab.IsIncognito && !string.IsNullOrWhiteSpace(tab.Url) && tab.Url != "about:blank")
+        {
+            _recentlyClosed.Push((tab.Title, tab.Url, tab.SpaceId));
+        }
+
+        if (tab == _splitTab)
+        {
+            CloseSplitViewInternal();
+        }
+
+        int removedIndex = _visibleSpaceTabs.IndexOf(tab);
+        _visibleSpaceTabs.Remove(tab);
+        _allTabs.Remove(tab);
+
+        if (tab.WebView != null)
+        {
+            if (tab.WebView.Parent is Panel p) p.Children.Remove(tab.WebView);
+            try { tab.WebView.Dispose(); } catch { }
+            tab.WebView = null;
+        }
+
+        if (_visibleSpaceTabs.Count == 0)
+        {
+            CreateAndSelectTab(_storage.Settings.HomePage, isIncognito: false, spaceId: _activeSpaceId, selectImmediately: true);
+        }
+        else if (tab == _activeTab)
+        {
+            int nextIdx = Math.Clamp(removedIndex, 0, _visibleSpaceTabs.Count - 1);
+            TabsListBox.SelectedIndex = nextIdx;
+        }
+
+        SaveCurrentSession();
+        UpdateRamMeter();
+    }
+
+    // =========================================================================
+    // PERIODIC MAINTENANCE: RAM METER & AUTO-FREEZE BACKGROUND TABS
+    // =========================================================================
+
+    private async Task OnMaintenanceTickAsync()
+    {
+        UpdateRamMeter();
+
+        int autoMin = _storage.Settings.AutoSleepMinutes;
+        if (autoMin <= 0) return;
+
+        var cutoff = DateTime.UtcNow.AddMinutes(-autoMin);
+        foreach (var tab in _allTabs)
+        {
+            if (tab == _activeTab || tab == _splitTab)
+            {
+                tab.LastActiveUtc = DateTime.UtcNow;
+                continue;
+            }
+
+            if (tab.SleepState == TabSleepState.Active && tab.LastActiveUtc < cutoff)
+            {
+                await FreezeTabAsync(tab);
+            }
+        }
+    }
+
+    private void UpdateRamMeter()
+    {
+        var (totalMb, shellMb, childProcs) = RamMonitorService.GetMemoryUsage();
+        int activeCount = _allTabs.Count(t => t.SleepState == TabSleepState.Active);
+        int frozenCount = _allTabs.Count(t => t.SleepState == TabSleepState.Frozen);
+        int unloadedCount = _allTabs.Count(t => t.SleepState == TabSleepState.Unloaded);
+
+        RamUsageText.Text = _storage.Settings.SidebarCompact
+            ? $"{totalMb}M"
+            : $"⚡ RAM: {totalMb} MB";
+
+        RamUsageText.ToolTip =
+            $"Tổng RAM trình duyệt: {totalMb} MB\n" +
+            $"• Vỏ LiteBrowser (.NET 10): {shellMb} MB\n" +
+            $"• Tiến trình con WebView2 ({childProcs}): {Math.Max(0, totalMb - shellMb)} MB\n" +
+            $"• Tab Sống: {activeCount}  |  Đóng băng (❄): {frozenCount}  |  Chưa nạp/Đã xả (○): {unloadedCount}";
+    }
+
+    // =========================================================================
+    // NAVIGATION & OMNIBAR EVENTS
+    // =========================================================================
+
+    private void NavigateCoreToTabUrl(CoreWebView2 core, BrowserTabItem tab)
+    {
+        if (string.Equals(tab.Url, "lite://newtab", StringComparison.OrdinalIgnoreCase))
+        {
+            var html = ScriptInjectorService.BuildNewTabHtml(_storage.Settings.SearchEngine, _favorites, tab.IsIncognito, ThemeManagerService.IsDarkActive);
+            core.NavigateToString(html);
+        }
+        else
+        {
+            core.Navigate(tab.Url);
+        }
+    }
+
+    private async void NavigateTab(BrowserTabItem tab, string rawInput)
+    {
+        string finalUrl;
+        if (string.Equals(rawInput?.Trim(), "lite://newtab", StringComparison.OrdinalIgnoreCase))
+        {
+            finalUrl = "lite://newtab";
+        }
+        else
+        {
+            finalUrl = UrlHelper.NormalizeInputToUrl(rawInput ?? "", _storage.Settings.SearchEngine);
+            if (_storage.Settings.CleanTrackingUrls)
+                finalUrl = UrlHelper.CleanTrackingUrl(finalUrl);
+        }
+
+        tab.Url = finalUrl;
+        tab.Favicon = null;
+        if (tab == _activeTab)
+            UrlTextBox.Text = finalUrl == "lite://newtab" ? "" : finalUrl;
+
+        if (tab.WebView?.CoreWebView2 == null || !tab.IsWebViewInitialized)
+        {
+            if (tab == _activeTab)
+                await ActivateTabInPrimaryHostAsync(tab);
+        }
+        else
+        {
+            NavigateCoreToTabUrl(tab.WebView.CoreWebView2, tab);
+            tab.WebView.Focus();
+        }
+    }
+
+    private void NavigateActiveTab(string rawInput)
+    {
+        if (_activeTab == null)
+        {
+            var finalUrl = UrlHelper.NormalizeInputToUrl(rawInput, _storage.Settings.SearchEngine);
+            CreateAndSelectTab(finalUrl);
+            return;
+        }
+        NavigateTab(_activeTab, rawInput);
+    }
+
+    private void UrlTextBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            var text = UrlTextBox.Text.Trim();
+            if (string.IsNullOrEmpty(text)) return;
+
+            if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
+            {
+                var url = UrlHelper.NormalizeInputToUrl(text, _storage.Settings.SearchEngine);
+                CreateAndSelectTab(url);
+            }
+            else
+            {
+                NavigateActiveTab(text);
+            }
+        }
+        else if (e.Key == Key.Escape && _activeTab != null)
+        {
+            UrlTextBox.Text = _activeTab.Url;
+            _activeTab.WebView?.Focus();
+        }
+    }
+
+    private void UrlTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        UrlTextBox.SelectAll();
+    }
+
+    private void UrlTextBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!UrlTextBox.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            UrlTextBox.Focus();
+        }
+    }
+
+    private void Back_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab?.WebView?.CoreWebView2?.CanGoBack == true)
+            _activeTab.WebView.CoreWebView2.GoBack();
+    }
+
+    private void Forward_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab?.WebView?.CoreWebView2?.CanGoForward == true)
+            _activeTab.WebView.CoreWebView2.GoForward();
+    }
+
+    private void Reload_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab?.WebView?.CoreWebView2 == null) return;
+        if (_activeTab.IsLoading)
+            _activeTab.WebView.CoreWebView2.Stop();
+        else if (string.Equals(_activeTab.Url, "lite://newtab", StringComparison.OrdinalIgnoreCase))
+            NavigateCoreToTabUrl(_activeTab.WebView.CoreWebView2, _activeTab);
+        else
+            _activeTab.WebView.CoreWebView2.Reload();
+    }
+
+    private void UpdateNavigationButtonsState()
+    {
+        var core = _activeTab?.WebView?.CoreWebView2;
+        BackBtn.IsEnabled = core?.CanGoBack == true;
+        ForwardBtn.IsEnabled = core?.CanGoForward == true;
+    }
+
+    private void SearchEngineBadge_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.Settings.SearchEngine = _storage.Settings.SearchEngine == "Google" ? "DuckDuckGo" : "Google";
+        _storage.SaveSettings();
+        SyncSettingsToUi();
+        ShowToast($"🔍 Đã chuyển công cụ tìm kiếm mặc định sang {_storage.Settings.SearchEngine}!");
+    }
+
+    private void CopyCleanUrl_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab == null) return;
+        var clean = UrlHelper.CleanTrackingUrl(_activeTab.Url);
+        Clipboard.SetText(clean);
+        ShowToast($"🧹 Đã copy Link sạch: {clean}");
+    }
+
+    private void ToggleBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab == null) return;
+        bool added = _storage.ToggleBookmark(_activeTab.Title, _activeTab.Url);
+        UpdateBookmarkStarVisual();
+        RefreshLibraryList();
+        ShowToast(added ? "★ Đã lưu vào Dấu trang!" : "☆ Đã xóa khỏi Dấu trang.");
+    }
+
+    private void UpdateBookmarkStarVisual()
+    {
+        bool starred = _storage.IsBookmarked(_activeTab?.Url);
+        BookmarkStarBtn.Content = starred ? "★" : "☆";
+        BookmarkStarBtn.Foreground = starred
+            ? new SolidColorBrush(Color.FromRgb(245, 158, 11))
+            : (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+    }
+
+    private void ToggleAdBlockQuick_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.Settings.AdBlockEnabled = !_storage.Settings.AdBlockEnabled;
+        _storage.SaveSettings();
+        SyncSettingsToUi();
+        UpdateAdBlockBadge();
+        ShowToast(_storage.Settings.AdBlockEnabled
+            ? "🛡 Đã BẬT Chặn quảng cáo & tracker tầng Network!"
+            : "⚪ Đã TẮT tạm thời Chặn quảng cáo.");
+    }
+
+    private void UpdateAdBlockBadge()
+    {
+        int tabCount = _activeTab?.BlockedAdsCount ?? 0;
+        if (_storage.Settings.AdBlockEnabled)
+        {
+            AdBlockBadgeBtn.Content = $"🛡 {tabCount}";
+            AdBlockBadgeBtn.Foreground = new SolidColorBrush(ThemeManagerService.IsDarkActive
+                ? Color.FromRgb(52, 211, 153)
+                : Color.FromRgb(5, 150, 105));
+        }
+        else
+        {
+            AdBlockBadgeBtn.Content = "🛡 Tắt";
+            AdBlockBadgeBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextSecondary") ?? Brushes.Gray);
+        }
+        AdBlockStatsLabel.Text = $"Đang nạp: {_adBlock.RuleCount:N0} domain  •  Đã chặn tổng: {_adBlock.TotalBlockedCount:N0}";
+    }
+
+    // =========================================================================
+    // SIDEBAR, SPACES, FAVORITE TILES & TAB ACTIONS
+    // =========================================================================
+
+    private void ToggleSidebar_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.Settings.SidebarCompact = !_storage.Settings.SidebarCompact;
+        _storage.SaveSettings();
+        ApplySidebarCompactVisual(_storage.Settings.SidebarCompact);
+    }
+
+    private void ApplySidebarCompactVisual(bool compact)
+    {
+        SidebarCol.Width = new GridLength(compact ? 58 : 238);
+        SpacesBar.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        FavoritesGrid.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        NewIncognitoBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        NewTabMainBtn.Content = compact ? "＋" : "＋ Tab mới";
+        SleepAllBgBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        FooterToolsGrid.Columns = compact ? 1 : 5;
+        UpdateRamMeter();
+    }
+
+    private void SwitchSpace_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: string spaceId } && spaceId != _activeSpaceId)
+        {
+            SwitchToSpace(spaceId);
+        }
+    }
+
+    private void SwitchToSpace(string spaceId)
+    {
+        _activeSpaceId = spaceId;
+        if (!_allTabs.Any(t => t.SpaceId == _activeSpaceId))
+        {
+            _allTabs.Add(new BrowserTabItem
+            {
+                Title = "Tab mới",
+                Url = _storage.Settings.HomePage,
+                SpaceId = _activeSpaceId,
+                SleepState = TabSleepState.Unloaded
+            });
+        }
+
+        RefreshSpaceVisuals();
+        if (_visibleSpaceTabs.Count > 0)
+        {
+            TabsListBox.SelectedIndex = 0;
+        }
+        SaveCurrentSession();
+    }
+
+    private void FavoriteTile_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: FavoriteTile fav })
+        {
+            // If an existing tab in current Space already has this domain, jump straight to it!
+            var favDomain = UrlHelper.ExtractDomain(fav.Url);
+            var existing = _visibleSpaceTabs.FirstOrDefault(t =>
+                !string.IsNullOrEmpty(favDomain) && UrlHelper.ExtractDomain(t.Url) == favDomain);
+
+            if (existing != null)
+            {
+                TabsListBox.SelectedItem = existing;
+            }
+            else
+            {
+                CreateAndSelectTab(fav.Url);
+            }
+        }
+    }
+
+    private void FavoriteOpenNewTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: FavoriteTile fav })
+            CreateAndSelectTab(fav.Url);
+    }
+
+    private async void FavoriteOpenSplit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: FavoriteTile fav })
+        {
+            var tab = CreateAndSelectTab(fav.Url, selectImmediately: false);
+            await OpenTabInSplitViewAsync(tab);
+        }
+    }
+
+    private void FavoriteRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: FavoriteTile fav })
+        {
+            _favorites.Remove(fav);
+            SaveCurrentSession();
+        }
+    }
+
+    private void NewTab_Click(object sender, RoutedEventArgs e)
+    {
+        CreateAndSelectTab(_storage.Settings.HomePage);
+        UrlTextBox.Focus();
+        UrlTextBox.SelectAll();
+    }
+
+    private void NewIncognitoTab_Click(object sender, RoutedEventArgs e)
+    {
+        CreateAndSelectTab(_storage.Settings.HomePage, isIncognito: true);
+        UrlTextBox.Focus();
+        UrlTextBox.SelectAll();
+        ShowToast("🔒 Đã mở Tab Ẩn danh (Tách riêng Cookie, không lưu lịch sử hay Session)!");
+    }
+
+    private async void TabsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TabsListBox.SelectedItem is BrowserTabItem selected)
+        {
+            await ActivateTabInPrimaryHostAsync(selected);
+        }
+    }
+
+    private void TabItemGrid_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // Middle-click anywhere on tab closes it!
+        if (e.ChangedButton == MouseButton.Middle && sender is FrameworkElement { Tag: BrowserTabItem tab })
+        {
+            e.Handled = true;
+            CloseTab(tab);
+        }
+    }
+
+    private void TabAudioMuteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { Tag: BrowserTabItem tab })
+        {
+            ToggleTabMute(tab);
+        }
+    }
+
+    private void ToggleTabMute(BrowserTabItem tab)
+    {
+        tab.IsMuted = !tab.IsMuted;
+        if (tab.WebView?.CoreWebView2 != null)
+        {
+            tab.WebView.CoreWebView2.IsMuted = tab.IsMuted;
+        }
+        ShowToast(tab.IsMuted ? $"🔇 Đã tắt tiếng: {tab.Title}" : $"🔊 Đã bật tiếng: {tab.Title}");
+    }
+
+    private void CloseTabBtn_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { Tag: BrowserTabItem tab })
+        {
+            CloseTab(tab);
+        }
+    }
+
+    // Tab ContextMenu Handlers
+    private void TabCtxPinFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
+        {
+            if (_favorites.Any(f => string.Equals(f.Url, tab.Url, StringComparison.OrdinalIgnoreCase)))
+            {
+                ShowToast("Trang này đã có sẵn trên ô Yêu thích!");
+                return;
+            }
+            _favorites.Add(new FavoriteTile { Title = tab.Title, Url = tab.Url });
+            SaveCurrentSession();
+            ShowToast($"📌 Đã ghim \"{tab.Title}\" lên ô Yêu thích!");
+        }
+    }
+
+    private async void TabCtxOpenSplit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
+        {
+            await OpenTabInSplitViewAsync(tab);
+        }
+    }
+
+    private void TabCtxToggleMute_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
+            ToggleTabMute(tab);
+    }
+
+    private async void TabCtxFreezeNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
+        {
+            if (tab == _activeTab)
+            {
+                ShowToast("Hãy chuyển sang tab khác trước khi đóng băng tab này.");
+                return;
+            }
+            await FreezeTabAsync(tab);
+            UpdateRamMeter();
+            ShowToast($"❄ Đã đóng băng nhẹ tab: {tab.Title}");
+        }
+    }
+
+    private void TabCtxUnloadRam_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
+        {
+            UnloadTabRam(tab);
+            ShowToast($"🧹 Đã xả sạch 100% RAM của tab: {tab.Title}");
+        }
+    }
+
+    private void TabCtxDuplicate_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
+        {
+            CreateAndSelectTab(tab.Url, isIncognito: tab.IsIncognito, spaceId: tab.SpaceId);
+        }
+    }
+
+    private void MoveTabToSpace(BrowserTabItem tab, string targetSpaceId)
+    {
+        if (tab.SpaceId == targetSpaceId) return;
+        tab.SpaceId = targetSpaceId;
+        RefreshSpaceVisuals();
+        if (_visibleSpaceTabs.Count == 0)
+            CreateAndSelectTab(_storage.Settings.HomePage);
+        else if (!_visibleSpaceTabs.Contains(_activeTab!))
+            TabsListBox.SelectedIndex = 0;
+
+        SaveCurrentSession();
+        ShowToast("🔀 Đã chuyển tab sang không gian làm việc khác.");
+    }
+
+    private void TabCtxMovePersonal_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab }) MoveTabToSpace(tab, "personal");
+    }
+
+    private void TabCtxMoveWork_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab }) MoveTabToSpace(tab, "work");
+    }
+
+    private void TabCtxMoveStudy_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab }) MoveTabToSpace(tab, "study");
+    }
+
+    private void TabCtxCloseOthers_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem keep })
+        {
+            var others = _visibleSpaceTabs.Where(t => t != keep).ToList();
+            foreach (var o in others) CloseTab(o);
+            TabsListBox.SelectedItem = keep;
+        }
+    }
+
+    private void TabCtxClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab }) CloseTab(tab);
+    }
+
+    private async void SleepAllBackground_Click(object sender, RoutedEventArgs e)
+    {
+        bool hardUnload = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+        int count = 0;
+
+        foreach (var tab in _allTabs.ToList())
+        {
+            if (tab == _activeTab || tab == _splitTab) continue;
+            if (hardUnload)
+            {
+                if (tab.SleepState != TabSleepState.Unloaded)
+                {
+                    UnloadTabRam(tab);
+                    count++;
+                }
+            }
+            else
+            {
+                if (tab.SleepState == TabSleepState.Active)
+                {
+                    await FreezeTabAsync(tab);
+                    count++;
+                }
+            }
+        }
+
+        UpdateRamMeter();
+        ShowToast(hardUnload
+            ? $"🧹 Đã xả sạch 100% RAM của {count} tab nền!"
+            : $"❄ Đã đóng băng nhẹ {count} tab nền! (Mẹo: Giữ Shift+Click để xả sạch 0 MB)");
+    }
+
+    // =========================================================================
+    // SPLIT VIEW (SIDE-BY-SIDE 2 TABS)
+    // =========================================================================
+
+    private async void ToggleSplitView_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSplitViewActive)
+        {
+            CloseSplitViewInternal();
+            ShowToast("Đã đóng Split View.");
+            return;
+        }
+
+        // Pick another tab in current space, or create a new tab for the right pane
+        var candidate = _visibleSpaceTabs.FirstOrDefault(t => t != _activeTab)
+                        ?? CreateAndSelectTab(_storage.Settings.HomePage, selectImmediately: false);
+
+        await OpenTabInSplitViewAsync(candidate);
+    }
+
+    private async Task OpenTabInSplitViewAsync(BrowserTabItem rightTab)
+    {
+        if (rightTab == _activeTab)
+        {
+            rightTab = CreateAndSelectTab(rightTab.Url, selectImmediately: false);
+        }
+
+        _isSplitViewActive = true;
+        _splitTab = rightTab;
+
+        SplitterCol.Width = new GridLength(6);
+        SecondarySplitCol.Width = new GridLength(1, GridUnitType.Star);
+        SplitDivider.Visibility = Visibility.Visible;
+        SecondarySplitContainer.Visibility = Visibility.Visible;
+        SplitViewBtn.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+
+        foreach (UIElement child in SplitWebHost.Children)
+            child.Visibility = Visibility.Collapsed;
+
+        SplitUrlBox.Text = rightTab.Url;
+        await EnsureTabWebViewCreatedAsync(rightTab, SplitWebHost);
+        if (rightTab.WebView?.CoreWebView2?.IsSuspended == true)
+        {
+            rightTab.WebView.CoreWebView2.Resume();
+        }
+        rightTab.SleepState = TabSleepState.Active;
+        ShowToast($"◫ Đang chia đôi màn hình với: {rightTab.Title}");
+    }
+
+    private void SplitUrlBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _splitTab != null)
+        {
+            e.Handled = true;
+            var url = UrlHelper.NormalizeInputToUrl(SplitUrlBox.Text, _storage.Settings.SearchEngine);
+            _splitTab.Url = url;
+            SplitUrlBox.Text = url;
+            _splitTab.WebView?.CoreWebView2?.Navigate(url);
+        }
+    }
+
+    private void CloseSplitView_Click(object sender, RoutedEventArgs e) => CloseSplitViewInternal();
+
+    private void CloseSplitViewInternal()
+    {
+        if (_splitTab?.WebView != null)
+        {
+            _splitTab.WebView.Visibility = Visibility.Collapsed;
+            AttachWebViewToHost(_splitTab.WebView, PrimaryWebHost);
+            _splitTab.WebView.Visibility = Visibility.Collapsed;
+        }
+
+        _splitTab = null;
+        _isSplitViewActive = false;
+        SplitterCol.Width = new GridLength(0);
+        SecondarySplitCol.Width = new GridLength(0);
+        SplitDivider.Visibility = Visibility.Collapsed;
+        SecondarySplitContainer.Visibility = Visibility.Collapsed;
+        SplitViewBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+    }
+
+    // =========================================================================
+    // SMART TOOLS: VIDEO DOWNLOAD, DARK WEB, READER, SPEED, TRANSLATE, CAPTURE
+    // =========================================================================
+
+    private async void OpenVideoDownloader_Click(object sender, RoutedEventArgs e)
+    {
+        var currentUrl = _activeTab?.Url ?? "";
+        var detected = await _videoDownloader.DetectDirectVideosInPageAsync(_activeTab?.WebView);
+
+        var dlg = new VideoDownloadWindow(
+            currentUrl,
+            detected,
+            _videoDownloader,
+            onStartYtDlp: (url, preset) =>
+            {
+                var presetLabel = preset switch
+                {
+                    VideoQualityPreset.AudioMp3 => "MP3 Audio",
+                    VideoQualityPreset.Mp4_720p => "MP4 720p",
+                    VideoQualityPreset.Mp4_1080p => "MP4 1080p",
+                    _ => "MP4 Best"
+                };
+
+                var task = new DownloadTaskItem
+                {
+                    FileName = $"[{presetLabel}] {(_activeTab?.Title ?? url)}",
+                    SourceUrl = url,
+                    IsVideoDownload = true,
+                    StatusText = "Đang khởi động yt-dlp..."
+                };
+
+                _downloads.Insert(0, task);
+                OpenRightDrawer("downloads");
+
+                var outDir = string.IsNullOrWhiteSpace(_storage.Settings.DownloadsDirectory)
+                    ? PortablePaths.DefaultDownloadsDir
+                    : _storage.Settings.DownloadsDirectory;
+
+                _ = Task.Run(() => _videoDownloader.DownloadWithYtDlpAsync(
+                    url,
+                    preset,
+                    outDir,
+                    task,
+                    action => Dispatcher.InvokeAsync(action)));
+            },
+            onStartDirect: mediaUrl =>
+            {
+                var task = new DownloadTaskItem
+                {
+                    FileName = "Video trực tiếp",
+                    SourceUrl = mediaUrl,
+                    IsVideoDownload = true,
+                    StatusText = "Đang kết nối luồng media..."
+                };
+
+                _downloads.Insert(0, task);
+                OpenRightDrawer("downloads");
+
+                var outDir = string.IsNullOrWhiteSpace(_storage.Settings.DownloadsDirectory)
+                    ? PortablePaths.DefaultDownloadsDir
+                    : _storage.Settings.DownloadsDirectory;
+
+                _ = Task.Run(() => _videoDownloader.DownloadDirectMediaAsync(
+                    mediaUrl,
+                    outDir,
+                    task,
+                    action => Dispatcher.InvokeAsync(action)));
+            })
+        {
+            Owner = this
+        };
+
+        dlg.ShowDialog();
+    }
+
+    private async void ToggleForceDarkDomain_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab?.WebView == null) return;
+        var domain = UrlHelper.ExtractDomain(_activeTab.Url);
+        if (string.IsNullOrEmpty(domain)) return;
+
+        bool currentlyDark = _scripts.ShouldApplyForceDark(domain, _storage.Settings);
+        bool nextDark = !currentlyDark;
+
+        if (nextDark)
+        {
+            _storage.Settings.DisabledDarkDomains.Remove(domain);
+            _storage.Settings.ForceDarkDomains.Add(domain);
+        }
+        else
+        {
+            _storage.Settings.ForceDarkDomains.Remove(domain);
+            _storage.Settings.DisabledDarkDomains.Add(domain);
+        }
+
+        _storage.SaveSettings();
+        await _scripts.SetForceDarkOnPageAsync(_activeTab.WebView, nextDark);
+        ShowToast(nextDark
+            ? $"🌙 Đã bật Force Dark Web cho {domain}"
+            : $"☀ Đã tắt Force Dark Web cho {domain}");
+    }
+
+    private async void ToggleReaderMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab?.WebView == null) return;
+        bool isNowOpen = await _scripts.ToggleReaderModeAsync(_activeTab.WebView, ThemeManagerService.IsDarkActive);
+        _activeTab.IsReaderMode = isNowOpen;
+        ShowToast(isNowOpen
+            ? "📖 Đã bật Chế độ Đọc sạch (Bấm Esc hoặc nút Đóng để thoát)"
+            : "Đã thoát Chế độ Đọc sạch.");
+    }
+
+    private void VideoSpeedBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        double[] speeds = { 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0 };
+        foreach (var sp in speeds)
+        {
+            var s = sp;
+            var item = new System.Windows.Controls.MenuItem
+            {
+                Header = Math.Abs(s - 1.0) < 0.01 ? "1.0x (Tốc độ chuẩn)" : $"{s:0.##}x",
+                IsChecked = _activeTab != null && Math.Abs(_activeTab.VideoSpeed - s) < 0.01
+            };
+            item.Click += async (_, _) =>
+            {
+                if (_activeTab?.WebView == null) return;
+                _activeTab.VideoSpeed = s;
+                UpdateVideoSpeedButtonText();
+                await _scripts.SetVideoSpeedAsync(_activeTab.WebView, s);
+            };
+            menu.Items.Add(item);
+        }
+
+        menu.Items.Add(new Separator());
+        var pipItem = new System.Windows.Controls.MenuItem { Header = "🖼 Bật / Tắt Video nổi (Picture-in-Picture)" };
+        pipItem.Click += async (_, _) =>
+        {
+            if (_activeTab?.WebView == null) return;
+            var msg = await _scripts.TogglePictureInPictureAsync(_activeTab.WebView);
+            ShowToast(msg);
+        };
+        menu.Items.Add(pipItem);
+
+        menu.PlacementTarget = VideoSpeedBtn;
+        menu.IsOpen = true;
+    }
+
+    private void UpdateVideoSpeedButtonText()
+    {
+        double sp = _activeTab?.VideoSpeed ?? 1.0;
+        VideoSpeedBtn.Content = $"⚡{sp:0.##}x";
+    }
+
+    private async void QuickTranslate_Click(object sender, RoutedEventArgs e)
+    {
+        string selected = await _scripts.GetSelectedTextAsync(_activeTab?.WebView);
+        var popup = QuickToolPopupWindow.CreateTranslatePopup(selected, _storage.Settings.DownloadsDirectory);
+        popup.Owner = this;
+        popup.ShowDialog();
+    }
+
+    private void CaptureToolsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+
+        var mVisible = new System.Windows.Controls.MenuItem { Header = "📸 Chụp vùng đang xem → Copy Clipboard & Lưu PNG (Ctrl+Shift+S)" };
+        mVisible.Click += async (_, _) => await RunScreenshotAsync(fullPage: false);
+
+        var mFull = new System.Windows.Controls.MenuItem { Header = "📜 Chụp Toàn trang dài (Full Page PNG)" };
+        mFull.Click += async (_, _) => await RunScreenshotAsync(fullPage: true);
+
+        var mPdf = new System.Windows.Controls.MenuItem { Header = "📄 Xuất trang web hiện tại ra file PDF (Khổ A4 đầy đủ)" };
+        mPdf.Click += async (_, _) => await RunExportPdfAsync();
+
+        var mQr = new System.Windows.Controls.MenuItem { Header = "📱 Tạo mã QR trang hiện tại (Quét bằng điện thoại)" };
+        mQr.Click += (_, _) => OpenQrPopup();
+
+        menu.Items.Add(mVisible);
+        menu.Items.Add(mFull);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(mPdf);
+        menu.Items.Add(mQr);
+
+        menu.PlacementTarget = CaptureToolsBtn;
+        menu.IsOpen = true;
+    }
+
+    private async Task RunScreenshotAsync(bool fullPage)
+    {
+        var (ok, savedPath, msg) = await PageToolsService.CaptureScreenshotAsync(
+            _activeTab?.WebView,
+            _storage.Settings.DownloadsDirectory,
+            fullPage);
+        if (ok && !string.IsNullOrEmpty(savedPath))
+        {
+            _downloads.Insert(0, new DownloadTaskItem
+            {
+                FileName = Path.GetFileName(savedPath),
+                TargetPath = savedPath,
+                ProgressPercent = 100,
+                IsCompleted = true,
+                StatusText = fullPage ? "Ảnh chụp Toàn trang" : "Ảnh chụp màn hình (Đã Copy)"
+            });
+        }
+        ShowToast(msg);
+    }
+
+    private async Task RunExportPdfAsync()
+    {
+        ShowToast("⏳ Đang quét nạp ảnh lazy-load & xuất file PDF khổ A4...");
+        var (ok, savedPath, msg) = await PageToolsService.ExportToPdfAsync(_activeTab?.WebView, _storage.Settings.DownloadsDirectory);
+        if (ok && !string.IsNullOrEmpty(savedPath))
+        {
+            _downloads.Insert(0, new DownloadTaskItem
+            {
+                FileName = Path.GetFileName(savedPath),
+                TargetPath = savedPath,
+                ProgressPercent = 100,
+                IsCompleted = true,
+                StatusText = "Xuất PDF hoàn tất"
+            });
+            OpenRightDrawer("downloads");
+        }
+        ShowToast(msg);
+    }
+
+    private void OpenQrPopup()
+    {
+        var clean = UrlHelper.CleanTrackingUrl(_activeTab?.Url ?? "https://www.google.com");
+        var popup = QuickToolPopupWindow.CreateQrPopup(clean, _storage.Settings.DownloadsDirectory);
+        popup.Owner = this;
+        popup.ShowDialog();
+    }
+
+    private void OpenPeekPreview(string url)
+    {
+        var peek = new PeekWindow(
+            url,
+            _webEnv,
+            promoteToTabAction: promotedUrl => CreateAndSelectTab(promotedUrl))
+        {
+            Owner = this
+        };
+        peek.Show();
+    }
+
+    private void ToggleAlwaysOnTop_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.Settings.AlwaysOnTop = !_storage.Settings.AlwaysOnTop;
+        _storage.SaveSettings();
+        ApplyAlwaysOnTopVisual(_storage.Settings.AlwaysOnTop);
+        ShowToast(_storage.Settings.AlwaysOnTop
+            ? "📌 Đã ghim cửa sổ luôn nổi trên mọi ứng dụng!"
+            : "Đã tắt ghim cửa sổ nổi.");
+    }
+
+    private void ApplyAlwaysOnTopVisual(bool onTop)
+    {
+        Topmost = onTop;
+        TopPinIndicator.Visibility = onTop ? Visibility.Visible : Visibility.Collapsed;
+        AlwaysOnTopBtn.Foreground = onTop
+            ? new SolidColorBrush(Color.FromRgb(2, 132, 199))
+            : (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+    }
+
+    // =========================================================================
+    // COMMAND PALETTE (CTRL + K)
+    // =========================================================================
+
+    private void OpenCommandPalette_Click(object sender, RoutedEventArgs e) => ShowCommandPalette();
+
+    private void ShowCommandPalette()
+    {
+        var entries = new List<PaletteEntry>();
+
+        // 1. Open Tabs across all Spaces
+        foreach (var tab in _allTabs)
+        {
+            var t = tab;
+            string spaceName = t.SpaceId switch { "work" => "Công việc", "study" => "Học tập", _ => "Cá nhân" };
+            entries.Add(new PaletteEntry
+            {
+                Icon = t.IsIncognito ? "🔒" : (t.SleepState == TabSleepState.Frozen ? "❄" : "🌐"),
+                Title = t.Title,
+                Subtitle = $"[{spaceName}] {t.Url}",
+                Category = "Tab đang mở",
+                Execute = () =>
+                {
+                    if (t.SpaceId != _activeSpaceId) SwitchToSpace(t.SpaceId);
+                    TabsListBox.SelectedItem = t;
+                }
+            });
+        }
+
+        // 2. Quick Browser Commands
+        entries.AddRange(new[]
+        {
+            new PaletteEntry { Icon = "❄", Title = "Ngủ hết tab nền (Đóng băng nhẹ TrySuspend)", Subtitle = "Giải phóng CPU/RAM mà vẫn giữ nguyên vị trí cuộn trang", Category = "Tối ưu RAM", Execute = () => SleepAllBackground_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "🧹", Title = "Xả sạch 100% RAM tất cả tab nền (Unload 0 MB)", Subtitle = "Đưa toàn bộ tab nền về 0 MB RAM ngay lập tức", Category = "Tối ưu RAM", Execute = () => { foreach (var tb in _allTabs.Where(x => x != _activeTab && x != _splitTab).ToList()) UnloadTabRam(tb); ShowToast("🧹 Đã xả sạch 100% RAM mọi tab nền!"); } },
+            new PaletteEntry { Icon = "🔒", Title = "Mở Tab Ẩn danh mới (InPrivate)", Subtitle = "Tách riêng cookie, không lưu lịch sử (Ctrl+Shift+N)", Category = "Bảo mật", Execute = () => NewIncognitoTab_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "🎬", Title = "Tải Video & MP3 từ trang hiện tại", Subtitle = "Hỗ trợ YouTube, TikTok, Facebook, Reels, Web", Category = "Media", Execute = () => OpenVideoDownloader_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "◫", Title = "Bật / Tắt Split View (Chia đôi 2 tab)", Subtitle = "Xem song song 2 trang web trong cùng cửa sổ", Category = "Đa nhiệm", Execute = () => ToggleSplitView_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "🌙", Title = "Bật / Tắt Force Dark Web cho trang này", Subtitle = "Ép nền tối dịu mắt và tự nhớ theo tên miền", Category = "Giao diện", Execute = () => ToggleForceDarkDomain_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "📖", Title = "Bật / Tắt Reader Mode (Đọc sạch bài báo)", Subtitle = "Mozilla Readability lọc sạch quảng cáo và rác", Category = "Đọc", Execute = () => ToggleReaderMode_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "🌐", Title = "Dịch nhanh đoạn văn bản đang bôi đen", Subtitle = "Dịch ngay tại chỗ không cần mở tab mới", Category = "Tiện ích", Execute = () => QuickTranslate_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "📸", Title = "Chụp ảnh vùng đang xem → Copy vào Clipboard", Subtitle = "Phím tắt: Ctrl+Shift+S", Category = "Chụp & Xuất", Execute = async () => await RunScreenshotAsync(false) },
+            new PaletteEntry { Icon = "📜", Title = "Chụp ảnh Toàn trang dài (Full Page PNG)", Subtitle = "Lưu toàn bộ chiều dài trang web vào Downloads", Category = "Chụp & Xuất", Execute = async () => await RunScreenshotAsync(true) },
+            new PaletteEntry { Icon = "📄", Title = "Xuất trang web hiện tại ra PDF (Khổ A4 đầy đủ)", Subtitle = "Tự nạp ảnh lazy-load & lưu PDF vào Downloads trên ổ D", Category = "Chụp & Xuất", Execute = async () => await RunExportPdfAsync() },
+            new PaletteEntry { Icon = "☀", Title = "Giao diện: Chuyển sang Nền Sáng (Trắng)", Subtitle = "Nền trắng sáng sạch sẽ mặc định", Category = "Giao diện", Execute = () => SetAppThemeMode("Light") },
+            new PaletteEntry { Icon = "🌙", Title = "Giao diện: Chuyển sang Nền Tối (Dark Mode)", Subtitle = "Nền tối dịu mắt ban đêm", Category = "Giao diện", Execute = () => SetAppThemeMode("Dark") },
+            new PaletteEntry { Icon = "💻", Title = "Giao diện: Tự động theo hệ thống Windows", Subtitle = "Tự đổi Sáng/Tối theo cài đặt Windows", Category = "Giao diện", Execute = () => SetAppThemeMode("System") },
+            new PaletteEntry { Icon = "📱", Title = "Tạo mã QR cho trang hiện tại", Subtitle = "Quét điện thoại để mở tiếp link sạch ngay", Category = "Tiện ích", Execute = OpenQrPopup },
+            new PaletteEntry { Icon = "📝", Title = "Mở Ghi chú nhanh (Scratchpad)", Subtitle = "Tự động lưu vào Data\\notes.md (Ctrl+Shift+M)", Category = "Đa nhiệm", Execute = () => OpenRightDrawer("notes") },
+            new PaletteEntry { Icon = "🧩", Title = "Mở Bảng Web phụ (Side Web Panel)", Subtitle = "Mở Google Dịch / ChatGPT / Wiki cạnh phải", Category = "Đa nhiệm", Execute = () => OpenRightDrawer("sideweb") },
+            new PaletteEntry { Icon = "📌", Title = "Bật / Tắt Ghim cửa sổ nổi (Always On Top)", Subtitle = "Giữ trình duyệt luôn nổi trên các ứng dụng khác", Category = "Cửa sổ", Execute = () => ToggleAlwaysOnTop_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "🕵️", Title = "Boss Key: Ẩn nhanh xuống khay hệ thống", Subtitle = "Tắt tiếng & ẩn cửa sổ tức thì (Phím toàn cục Alt+Shift+X)", Category = "Bảo mật", Execute = ToggleBossKeyTray },
+            new PaletteEntry { Icon = "🔐", Title = "Khóa màn hình trình duyệt bằng mã PIN", Subtitle = "Che toàn bộ tab & tắt tiếng cho tới khi nhập đúng PIN", Category = "Bảo mật", Execute = LockBrowserWithPin },
+            new PaletteEntry { Icon = "👥", Title = "Mở màn hình Chọn tài khoản (Ai đang dùng LiteBrowser?)", Subtitle = "Chuyển đổi, thêm hoặc chỉnh sửa hồ sơ riêng biệt giống Chrome", Category = "Hồ sơ", Execute = OpenProfilePickerWindow },
+            new PaletteEntry { Icon = "👤", Title = "Mở cửa sổ Chế độ Khách (Guest mode)", Subtitle = "Phiên duyệt tạm thời, đóng là xóa sạch 100% dữ liệu", Category = "Hồ sơ", Execute = () => SpawnProfileProcess("--guest") },
+            new PaletteEntry { Icon = "🔄", Title = "Kiểm tra cập nhật LiteBrowser (Auto-Update)", Subtitle = "Tự động kiểm tra và cài đè bản mới nhất từ GitHub Releases", Category = "Hệ thống", Execute = async () => await RunUpdateCheckAsync(silentIfNoUpdate: false) },
+            new PaletteEntry { Icon = "⚙", Title = "Mở Cài đặt, AdBlock & Custom CSS/JS", Subtitle = "Quản lý toàn bộ cấu hình Portable trên ổ D", Category = "Hệ thống", Execute = () => OpenRightDrawer("settings") }
+        });
+
+        // 3. Bookmarks
+        foreach (var bm in _storage.Bookmarks)
+        {
+            var b = bm;
+            entries.Add(new PaletteEntry
+            {
+                Icon = "★",
+                Title = b.Title,
+                Subtitle = b.Url,
+                Category = "Dấu trang",
+                Execute = () => CreateAndSelectTab(b.Url)
+            });
+        }
+
+        var palette = new CommandPaletteWindow(entries, query => NavigateActiveTab(query))
+        {
+            Owner = this
+        };
+        palette.ShowDialog();
+    }
+
+    // =========================================================================
+    // RIGHT SLIDING DRAWER (NOTES, DOWNLOADS, LIBRARY, SIDE WEB, SETTINGS)
+    // =========================================================================
+
+    private void ToggleDrawer(string mode)
+    {
+        if (_activeDrawerMode == mode && RightDrawerBorder.Visibility == Visibility.Visible)
+        {
+            CloseRightDrawer();
+        }
+        else
+        {
+            OpenRightDrawer(mode);
+        }
+    }
+
+    private async void OpenRightDrawer(string mode)
+    {
+        _activeDrawerMode = mode;
+        RightDrawerBorder.Visibility = Visibility.Visible;
+        RightDrawerCol.Width = new GridLength(mode == "sideweb" ? 410 : 370);
+
+        DrawerNotesPanel.Visibility = mode == "notes" ? Visibility.Visible : Visibility.Collapsed;
+        DrawerDownloadsPanel.Visibility = mode == "downloads" ? Visibility.Visible : Visibility.Collapsed;
+        DrawerLibraryPanel.Visibility = mode == "library" ? Visibility.Visible : Visibility.Collapsed;
+        DrawerSideWebPanel.Visibility = mode == "sideweb" ? Visibility.Visible : Visibility.Collapsed;
+        DrawerSettingsPanel.Visibility = mode == "settings" ? Visibility.Visible : Visibility.Collapsed;
+
+        DrawerTitleText.Text = mode switch
+        {
+            "notes" => "📝 Ghi chú nhanh (Scratchpad)",
+            "downloads" => "⬇ Quản lý Tải xuống (File & Video)",
+            "library" => "📚 Dấu trang & Lịch sử",
+            "sideweb" => "🧩 Bảng Web phụ (On-Demand)",
+            "settings" => "⚙ Cài đặt & Tối ưu cá nhân",
+            _ => "Tiện ích"
+        };
+
+        if (mode == "library")
+        {
+            RefreshLibraryList();
+        }
+        else if (mode == "settings")
+        {
+            UpdateAdBlockBadge();
+        }
+        else if (mode == "sideweb")
+        {
+            await EnsureSideWebPanelLoadedAsync(_storage.Settings.SidePanelUrl);
+        }
+    }
+
+    private void CloseRightDrawer()
+    {
+        _activeDrawerMode = "";
+        RightDrawerBorder.Visibility = Visibility.Collapsed;
+        RightDrawerCol.Width = new GridLength(0);
+    }
+
+    private void CloseRightDrawer_Click(object sender, RoutedEventArgs e) => CloseRightDrawer();
+    private void ToggleNotesDrawer_Click(object sender, RoutedEventArgs e) => ToggleDrawer("notes");
+    private void ToggleDownloadsDrawer_Click(object sender, RoutedEventArgs e) => ToggleDrawer("downloads");
+    private void ToggleLibraryDrawer_Click(object sender, RoutedEventArgs e) => ToggleDrawer("library");
+    private void ToggleSideWebDrawer_Click(object sender, RoutedEventArgs e) => ToggleDrawer("sideweb");
+    private void ToggleSettingsDrawer_Click(object sender, RoutedEventArgs e) => ToggleDrawer("settings");
+
+    // --- Scratchpad Notes ---
+    private void NotesEditorBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _notesSaveDebounce.Stop();
+        _notesSaveDebounce.Start();
+    }
+
+    private void NotesInsertCurrentUrl_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab == null) return;
+        var clean = UrlHelper.CleanTrackingUrl(_activeTab.Url);
+        var snippet = $"\n- [{_activeTab.Title}]({clean}) ({DateTime.Now:HH:mm dd/MM})\n";
+        NotesEditorBox.AppendText(snippet);
+        NotesEditorBox.CaretIndex = NotesEditorBox.Text.Length;
+        NotesEditorBox.ScrollToEnd();
+        _storage.SaveNotes(NotesEditorBox.Text);
+    }
+
+    private void NotesOpenFile_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.SaveNotes(NotesEditorBox.Text);
+        OpenFileOrFolderWithExplorer(PortablePaths.NotesFile);
+    }
+
+    // --- Downloads Drawer ---
+    private void OpenDownloadsFolder_Click(object sender, RoutedEventArgs e)
+    {
+        Directory.CreateDirectory(_storage.Settings.DownloadsDirectory);
+        OpenFileOrFolderWithExplorer(_storage.Settings.DownloadsDirectory);
+    }
+
+    private void ClearFinishedDownloads_Click(object sender, RoutedEventArgs e)
+    {
+        var done = _downloads.Where(d => !d.CanCancel).ToList();
+        foreach (var d in done) _downloads.Remove(d);
+    }
+
+    private void DownloadItemOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DownloadTaskItem item })
+        {
+            if (!string.IsNullOrEmpty(item.TargetPath) && File.Exists(item.TargetPath))
+                OpenFileOrFolderWithExplorer(item.TargetPath);
+            else
+                OpenFileOrFolderWithExplorer(_storage.Settings.DownloadsDirectory);
+        }
+    }
+
+    private void DownloadItemCancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DownloadTaskItem item })
+        {
+            item.CancelAction?.Invoke();
+        }
+    }
+
+    // --- Bookmarks & History Library ---
+    private void ShowBookmarksList_Click(object sender, RoutedEventArgs e)
+    {
+        _isLibraryShowingBookmarks = true;
+        ClearHistoryBtn.Visibility = Visibility.Collapsed;
+        RefreshLibraryList();
+    }
+
+    private void ShowHistoryList_Click(object sender, RoutedEventArgs e)
+    {
+        _isLibraryShowingBookmarks = false;
+        ClearHistoryBtn.Visibility = Visibility.Visible;
+        RefreshLibraryList();
+    }
+
+    private void ClearHistory_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.ClearHistory();
+        RefreshLibraryList();
+        ShowToast("🗑 Đã xóa toàn bộ lịch sử duyệt web.");
+    }
+
+    private void LibrarySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshLibraryList();
+
+    private void RefreshLibraryList()
+    {
+        var q = (LibrarySearchBox?.Text ?? "").Trim();
+        if (_isLibraryShowingBookmarks)
+        {
+            var list = string.IsNullOrEmpty(q)
+                ? _storage.Bookmarks.ToList()
+                : _storage.Bookmarks.Where(b => b.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || b.Url.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            LibraryListBox.ItemsSource = list;
+        }
+        else
+        {
+            var list = string.IsNullOrEmpty(q)
+                ? _storage.History.ToList()
+                : _storage.History.Where(h => h.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || h.Url.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            LibraryListBox.ItemsSource = list;
+        }
+    }
+
+    private void LibraryOpenUrl_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string url } && !string.IsNullOrWhiteSpace(url))
+            CreateAndSelectTab(url);
+    }
+
+    private void LibraryListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (LibraryListBox.SelectedItem is BookmarkItem bm)
+            CreateAndSelectTab(bm.Url);
+        else if (LibraryListBox.SelectedItem is HistoryItem hi)
+            CreateAndSelectTab(hi.Url);
+    }
+
+    // --- Side Web Panel (On-Demand) ---
+    private async Task EnsureSideWebPanelLoadedAsync(string url)
+    {
+        SideWebUrlBox.Text = url;
+        if (_sidePanelWebView == null)
+        {
+            _sidePanelWebView = new WebView2
+            {
+                DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 17, 21, 33)
+            };
+            SideWebHost.Children.Clear();
+            SideWebHost.Children.Add(_sidePanelWebView);
+
+            await _webEnv.InitializeWebViewAsync(_sidePanelWebView, isIncognito: false);
+            _sidePanelWebView.CoreWebView2.SourceChanged += (_, _) =>
+            {
+                SideWebUrlBox.Text = _sidePanelWebView.CoreWebView2.Source;
+                _storage.Settings.SidePanelUrl = _sidePanelWebView.CoreWebView2.Source;
+                _storage.SaveSettings();
+            };
+            _sidePanelWebView.CoreWebView2.NewWindowRequested += (_, args) =>
+            {
+                args.Handled = true;
+                _sidePanelWebView.CoreWebView2.Navigate(args.Uri);
+            };
+            _sidePanelWebView.CoreWebView2.Navigate(url);
+        }
+    }
+
+    private async void SideWebPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string presetUrl })
+        {
+            _storage.Settings.SidePanelUrl = presetUrl;
+            _storage.SaveSettings();
+            await EnsureSideWebPanelLoadedAsync(presetUrl);
+            _sidePanelWebView?.CoreWebView2?.Navigate(presetUrl);
+        }
+    }
+
+    private async void SideWebUrlBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            var url = UrlHelper.NormalizeInputToUrl(SideWebUrlBox.Text, _storage.Settings.SearchEngine);
+            await EnsureSideWebPanelLoadedAsync(url);
+            _sidePanelWebView?.CoreWebView2?.Navigate(url);
+        }
+    }
+
+    private void DisposeSideWeb_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sidePanelWebView != null)
+        {
+            SideWebHost.Children.Clear();
+            try { _sidePanelWebView.Dispose(); } catch { }
+            _sidePanelWebView = null;
+        }
+        CloseRightDrawer();
+        UpdateRamMeter();
+        ShowToast("🧹 Đã đóng & xả 100% RAM của Bảng Web phụ!");
+    }
+
+    // =========================================================================
+    // SETTINGS, HAGEZI ADBLOCK UPDATE, CUSTOM CSS/JS & PORTABLE CACHE
+    // =========================================================================
+
+    private void SyncSettingsToUi()
+    {
+        _isSuppressingSettingEvents = true;
+        try
+        {
+            var s = _storage.Settings;
+            var mode = string.IsNullOrWhiteSpace(s.ThemeMode) ? "Light" : s.ThemeMode;
+            SettingThemeCombo.SelectedIndex = mode switch
+            {
+                "Dark" => 1,
+                "System" => 2,
+                _ => 0
+            };
+            UpdateThemeQuickButtonVisual(mode);
+
+            SearchEngineBadgeBtn.Content = s.SearchEngine == "DuckDuckGo" ? "🦆 DDG" : "G Google";
+            SettingSearchCombo.SelectedIndex = s.SearchEngine == "DuckDuckGo" ? 1 : 0;
+
+            SettingSleepCombo.SelectedIndex = s.AutoSleepMinutes switch
+            {
+                1 => 0,
+                3 => 1,
+                5 => 2,
+                10 => 3,
+                15 => 4,
+                0 => 5,
+                _ => 2
+            };
+
+            SettingShowPickerOnStartChk.IsChecked = _profileManager.Registry.ShowOnStartup;
+            SettingRestoreSessionChk.IsChecked = s.RestoreSessionOnStartup;
+            SettingBlockBgAutoplayChk.IsChecked = s.BlockBackgroundAutoplay;
+            SettingAdBlockChk.IsChecked = s.AdBlockEnabled;
+            SettingCleanUrlChk.IsChecked = s.CleanTrackingUrls;
+            SettingSponsorBlockChk.IsChecked = s.SponsorBlockEnabled;
+            SettingDislikeChk.IsChecked = s.ReturnYouTubeDislikeEnabled;
+            SettingHideShortsChk.IsChecked = s.HideYouTubeShorts;
+            SettingGlobalDarkChk.IsChecked = s.GlobalForceDarkWeb;
+            SettingPinBox.Password = s.LockPin;
+            CurrentVersionText.Text = $"Phiên bản hiện tại: v{AutoUpdateService.GetCurrentVersionString()}";
+            SettingUpdateRepoBox.Text = s.UpdateGitHubRepo ?? "";
+            SettingAutoUpdateStartupChk.IsChecked = s.CheckUpdateOnStartup;
+        }
+        finally
+        {
+            _isSuppressingSettingEvents = false;
+        }
+    }
+
+    private void SettingThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSuppressingSettingEvents) return;
+        if (SettingThemeCombo.SelectedItem is ComboBoxItem { Tag: string mode })
+        {
+            SetAppThemeMode(mode);
+        }
+    }
+
+    private void AppThemeQuickBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var mLight = new System.Windows.Controls.MenuItem { Header = "☀ Nền Sáng (Trắng — Mặc định)", IsChecked = _storage.Settings.ThemeMode == "Light" };
+        mLight.Click += (_, _) => SetAppThemeMode("Light");
+
+        var mDark = new System.Windows.Controls.MenuItem { Header = "🌙 Nền Tối (Dark Mode)", IsChecked = _storage.Settings.ThemeMode == "Dark" };
+        mDark.Click += (_, _) => SetAppThemeMode("Dark");
+
+        var mSys = new System.Windows.Controls.MenuItem { Header = "💻 Tự động theo hệ thống Windows", IsChecked = _storage.Settings.ThemeMode == "System" };
+        mSys.Click += (_, _) => SetAppThemeMode("System");
+
+        menu.Items.Add(mLight);
+        menu.Items.Add(mDark);
+        menu.Items.Add(mSys);
+        menu.PlacementTarget = AppThemeQuickBtn;
+        menu.IsOpen = true;
+    }
+
+    private void SetAppThemeMode(string mode)
+    {
+        _storage.Settings.ThemeMode = mode;
+        _storage.SaveSettings();
+        ThemeManagerService.ApplyTheme(mode);
+        SyncSettingsToUi();
+
+        string label = mode switch
+        {
+            "Dark" => "🌙 Đã chuyển sang giao diện Tối (Dark Mode)",
+            "System" => "💻 Đã bật giao diện tự động theo hệ thống Windows",
+            _ => "☀ Đã chuyển sang giao diện Sáng (Nền trắng)"
+        };
+        ShowToast(label);
+    }
+
+    private void UpdateThemeQuickButtonVisual(string mode)
+    {
+        AppThemeQuickBtn.Content = mode switch
+        {
+            "Dark" => "🌙",
+            "System" => "💻",
+            _ => "☀"
+        };
+    }
+
+    private void OnAppThemeChanged(bool isDark)
+    {
+        RefreshSpaceVisuals();
+        UpdateBookmarkStarVisual();
+        UpdateAdBlockBadge();
+        ApplyAlwaysOnTopVisual(_storage.Settings.AlwaysOnTop);
+
+        var bgCol = isDark ? System.Drawing.Color.FromArgb(255, 17, 21, 32) : System.Drawing.Color.White;
+        foreach (var tab in _allTabs)
+        {
+            if (tab.WebView != null)
+            {
+                tab.WebView.DefaultBackgroundColor = bgCol;
+                if (tab.WebView.CoreWebView2 != null)
+                {
+                    ApplyWebViewPreferredColorScheme(tab.WebView.CoreWebView2);
+                    if (string.Equals(tab.Url, "lite://newtab", StringComparison.OrdinalIgnoreCase) &&
+                        tab.SleepState == TabSleepState.Active)
+                    {
+                        NavigateCoreToTabUrl(tab.WebView.CoreWebView2, tab);
+                    }
+                }
+            }
+        }
+    }
+
+    private void ApplyWebViewPreferredColorScheme(CoreWebView2 core)
+    {
+        try
+        {
+            core.Profile.PreferredColorScheme = _storage.Settings.ThemeMode switch
+            {
+                "Dark" => CoreWebView2PreferredColorScheme.Dark,
+                "System" => CoreWebView2PreferredColorScheme.Auto,
+                _ => CoreWebView2PreferredColorScheme.Light
+            };
+        }
+        catch { }
+    }
+
+    private void SettingSearchCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSuppressingSettingEvents) return;
+        if (SettingSearchCombo.SelectedItem is ComboBoxItem { Tag: string eng })
+        {
+            _storage.Settings.SearchEngine = eng;
+            _storage.SaveSettings();
+            SearchEngineBadgeBtn.Content = eng == "DuckDuckGo" ? "🦆 DDG" : "G Google";
+        }
+    }
+
+    private void SettingSleepCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSuppressingSettingEvents) return;
+        if (SettingSleepCombo.SelectedItem is ComboBoxItem { Tag: string minsStr } && int.TryParse(minsStr, out int mins))
+        {
+            _storage.Settings.AutoSleepMinutes = mins;
+            _storage.SaveSettings();
+        }
+    }
+
+    private async void SettingsToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isSuppressingSettingEvents) return;
+        var s = _storage.Settings;
+        s.RestoreSessionOnStartup = SettingRestoreSessionChk.IsChecked == true;
+        s.BlockBackgroundAutoplay = SettingBlockBgAutoplayChk.IsChecked == true;
+        s.AdBlockEnabled = SettingAdBlockChk.IsChecked == true;
+        s.CleanTrackingUrls = SettingCleanUrlChk.IsChecked == true;
+        s.SponsorBlockEnabled = SettingSponsorBlockChk.IsChecked == true;
+        s.ReturnYouTubeDislikeEnabled = SettingDislikeChk.IsChecked == true;
+        s.HideYouTubeShorts = SettingHideShortsChk.IsChecked == true;
+        s.GlobalForceDarkWeb = SettingGlobalDarkChk.IsChecked == true;
+        s.CheckUpdateOnStartup = SettingAutoUpdateStartupChk.IsChecked == true;
+        _storage.SaveSettings();
+
+        UpdateAdBlockBadge();
+
+        if (_activeTab?.WebView != null && _activeTab.IsWebViewInitialized)
+        {
+            await _scripts.ApplyPageEnhancementsAsync(
+                _activeTab.WebView,
+                s,
+                _storage.UserScripts,
+                _activeTab.VideoSpeed,
+                isBackgroundTab: false);
+        }
+    }
+
+    private async void UpdateHaGeZi_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateHaGeZiBtn.IsEnabled = false;
+        UpdateHaGeZiBtn.Content = "⏳ Đang tải...";
+        var (ok, _, msg) = await _adBlock.UpdateFromHaGeZiLightAsync();
+        UpdateHaGeZiBtn.IsEnabled = true;
+        UpdateHaGeZiBtn.Content = "🔄 Cập nhật HaGeZi Light";
+        UpdateAdBlockBadge();
+        ShowToast(msg);
+    }
+
+    private void OpenAdBlockFile_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFileOrFolderWithExplorer(PortablePaths.AdBlockFile);
+    }
+
+    private void SavePin_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.Settings.LockPin = SettingPinBox.Password.Trim();
+        _storage.SaveSettings();
+        ShowToast(string.IsNullOrEmpty(_storage.Settings.LockPin)
+            ? "Đã tắt mã PIN khóa trình duyệt."
+            : "🔐 Đã lưu mã PIN khóa cá nhân!");
+    }
+
+    private void AddUserScript_Click(object sender, RoutedEventArgs e)
+    {
+        var name = NewRuleNameBox.Text.Trim();
+        var domain = NewRuleDomainBox.Text.Trim();
+        var css = NewRuleCssBox.Text.Trim();
+        var js = NewRuleJsBox.Text.Trim();
+
+        if (string.IsNullOrEmpty(css) && string.IsNullOrEmpty(js))
+        {
+            ShowToast("Hãy nhập ít nhất mã CSS hoặc JS cho quy tắc.");
+            return;
+        }
+
+        var rule = new UserScriptRule
+        {
+            Name = string.IsNullOrEmpty(name) ? "Custom Rule" : name,
+            DomainPattern = string.IsNullOrEmpty(domain) ? "*" : domain,
+            Css = css,
+            Js = js,
+            IsEnabled = true
+        };
+
+        _storage.UserScripts.Add(rule);
+        _userScriptsObservable.Add(rule);
+        _storage.SaveUserScripts();
+
+        NewRuleCssBox.Clear();
+        NewRuleJsBox.Clear();
+        ShowToast($"✅ Đã lưu quy tắc CSS/JS cho {rule.DomainPattern}!");
+    }
+
+    private void UserScriptToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _storage.SaveUserScripts();
+    }
+
+    private void DeleteUserScript_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: UserScriptRule rule })
+        {
+            _storage.UserScripts.Remove(rule);
+            _userScriptsObservable.Remove(rule);
+            _storage.SaveUserScripts();
+        }
+    }
+
+    private void SaveUpdateRepo_Click(object sender, RoutedEventArgs e)
+    {
+        var normalized = AutoUpdateService.NormalizeOwnerRepo(SettingUpdateRepoBox.Text);
+        if (string.IsNullOrWhiteSpace(SettingUpdateRepoBox.Text))
+        {
+            _storage.Settings.UpdateGitHubRepo = "";
+            _storage.SaveSettings();
+            UpdateStatusLabel.Text = "Đã tắt kiểm tra cập nhật GitHub.";
+            return;
+        }
+
+        if (string.IsNullOrEmpty(normalized))
+        {
+            UpdateStatusLabel.Text = "⚠ Sai định dạng! Nhập kiểu: username/LiteBrowser hoặc link https://github.com/username/LiteBrowser";
+            return;
+        }
+
+        _storage.Settings.UpdateGitHubRepo = normalized;
+        SettingUpdateRepoBox.Text = normalized;
+        _storage.SaveSettings();
+        UpdateStatusLabel.Text = $"✅ Đã lưu repo cập nhật: github.com/{normalized}";
+        ShowToast($"✅ Đã lưu repo Auto-Update: {normalized}");
+    }
+
+    private async void CheckUpdateNow_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUpdateCheckAsync(silentIfNoUpdate: false);
+    }
+
+    private async Task RunUpdateCheckAsync(bool silentIfNoUpdate)
+    {
+        var repo = string.IsNullOrWhiteSpace(SettingUpdateRepoBox.Text)
+            ? _storage.Settings.UpdateGitHubRepo
+            : SettingUpdateRepoBox.Text;
+
+        if (!silentIfNoUpdate)
+        {
+            CheckUpdateNowBtn.IsEnabled = false;
+            UpdateStatusLabel.Text = "⏳ Đang kiểm tra bản mới trên GitHub Releases...";
+        }
+
+        try
+        {
+            var res = await AutoUpdateService.CheckForUpdateAsync(repo);
+            if (!silentIfNoUpdate)
+            {
+                UpdateStatusLabel.Text = res.Message;
+            }
+
+            if (!res.Success)
+            {
+                if (!silentIfNoUpdate) ShowToast(res.Message);
+                return;
+            }
+
+            if (!res.HasUpdate)
+            {
+                if (!silentIfNoUpdate) ShowToast(res.Message);
+                return;
+            }
+
+            // New version available!
+            UpdateStatusLabel.Text = res.Message;
+            var notesSnippet = string.IsNullOrWhiteSpace(res.ReleaseNotes)
+                ? ""
+                : $"\n\nGhi chú phiên bản:\n{(res.ReleaseNotes.Length > 400 ? res.ReleaseNotes[..400] + "..." : res.ReleaseNotes)}";
+
+            var ask = System.Windows.MessageBox.Show(
+                $"Đã có bản cập nhật mới LiteBrowser v{res.LatestVersion} (bản hiện tại: v{res.CurrentVersion}).{notesSnippet}\n\nBạn có muốn tự động tải và cài đè ngay không? (Toàn bộ Hồ sơ, Cookie, Dấu trang được giữ nguyên 100%).",
+                "Cập nhật LiteBrowser mới",
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Information);
+
+            if (ask == System.Windows.MessageBoxResult.Yes)
+            {
+                var prog = new Progress<string>(msg =>
+                {
+                    UpdateStatusLabel.Text = msg;
+                    ShowToast(msg);
+                });
+
+                var dlDir = string.IsNullOrWhiteSpace(_storage.Settings.DownloadsDirectory)
+                    ? PortablePaths.DefaultDownloadsDir
+                    : _storage.Settings.DownloadsDirectory;
+
+                var (ok, msg) = await AutoUpdateService.DownloadAndRunInstallerAsync(res, dlDir, prog);
+                UpdateStatusLabel.Text = msg;
+                ShowToast(msg);
+
+                if (ok)
+                {
+                    SaveCurrentSession();
+                    Application.Current.Shutdown();
+                }
+            }
+        }
+        finally
+        {
+            CheckUpdateNowBtn.IsEnabled = true;
+        }
+    }
+
+    private async void ClearWebViewCache_Click(object sender, RoutedEventArgs e)
+    {
+        var msg = await _webEnv.ClearDiskCacheAsync(_activeTab?.WebView);
+        ShowToast(msg);
+    }
+
+    private async void SettingsInstallVideoTools_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsInstallVideoToolsBtn.IsEnabled = false;
+        var prog = new Progress<string>(msg => ShowToast(msg));
+        try
+        {
+            await _videoDownloader.InstallOrUpdateToolsAsync(prog);
+            SettingsInstallVideoToolsBtn.Content = "✅ Đã cài yt-dlp + ffmpeg";
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Lỗi cài bộ tải video: {ex.Message}");
+        }
+        finally
+        {
+            SettingsInstallVideoToolsBtn.IsEnabled = true;
+        }
+    }
+
+    private void OpenPortableDataFolder_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFileOrFolderWithExplorer(PortablePaths.DataDir);
+    }
+
+    // =========================================================================
+    // BOSS KEY (ALT + SHIFT + X) & PIN LOCK SCREEN
+    // =========================================================================
+
+    private void LockOrBossMenu_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var mBoss = new System.Windows.Controls.MenuItem { Header = "🕵️ Boss Key: Ẩn ngay xuống khay hệ thống & Tắt tiếng (Alt+Shift+X)" };
+        mBoss.Click += (_, _) => ToggleBossKeyTray();
+
+        var mLock = new System.Windows.Controls.MenuItem { Header = "🔐 Khóa màn hình trình duyệt bằng mã PIN (Ctrl+Shift+L)" };
+        mLock.Click += (_, _) => LockBrowserWithPin();
+
+        menu.Items.Add(mBoss);
+        menu.Items.Add(mLock);
+        menu.PlacementTarget = sender as UIElement;
+        menu.IsOpen = true;
+    }
+
+    private void ToggleBossKeyTray()
+    {
+        if (_isBossHidden)
+        {
+            RestoreFromBossTray();
+        }
+        else
+        {
+            _isBossHidden = true;
+            MuteAllTabsForPrivacy();
+            _trayHelper?.ShowInTray("LiteBrowser đang ẩn (Click hoặc Alt+Shift+X để mở lại)");
+            Hide();
+        }
+    }
+
+    private void RestoreFromBossTray()
+    {
+        _isBossHidden = false;
+        _trayHelper?.HideFromTray();
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+
+        if (!string.IsNullOrEmpty(_storage.Settings.LockPin))
+        {
+            LockBrowserWithPin();
+        }
+        else
+        {
+            RestoreMuteStatesAfterPrivacy();
+        }
+    }
+
+    private void LockBrowserWithPin()
+    {
+        if (string.IsNullOrEmpty(_storage.Settings.LockPin))
+        {
+            OpenRightDrawer("settings");
+            SettingPinBox.Focus();
+            ShowToast("🔐 Hãy đặt mã PIN cá nhân ở ô 'Mã PIN khóa nhanh trình duyệt' rồi bấm Lưu PIN!");
+            return;
+        }
+
+        _isPinLocked = true;
+        MuteAllTabsForPrivacy();
+        WorkspaceGrid.Visibility = Visibility.Collapsed; // Completely hides all WebView2 native HWNDs!
+        LockHintText.Text = "Nhập mã PIN cá nhân để mở khóa phiên làm việc";
+        UnlockPinInput.Clear();
+        LockScreenOverlay.Visibility = Visibility.Visible;
+        UnlockPinInput.Focus();
+    }
+
+    private void UnlockPin_Click(object sender, RoutedEventArgs e) => TryUnlockPin();
+
+    private void UnlockPinInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            TryUnlockPin();
+        }
+    }
+
+    private void TryUnlockPin()
+    {
+        if (UnlockPinInput.Password == _storage.Settings.LockPin)
+        {
+            _isPinLocked = false;
+            LockScreenOverlay.Visibility = Visibility.Collapsed;
+            WorkspaceGrid.Visibility = Visibility.Visible;
+            UnlockPinInput.Clear();
+            RestoreMuteStatesAfterPrivacy();
+        }
+        else
+        {
+            LockHintText.Text = "❌ Mã PIN chưa đúng, vui lòng thử lại!";
+            LockHintText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+            UnlockPinInput.Clear();
+            UnlockPinInput.Focus();
+        }
+    }
+
+    private void MuteAllTabsForPrivacy()
+    {
+        _preLockMuteStates.Clear();
+        foreach (var tab in _allTabs)
+        {
+            _preLockMuteStates[tab.Id] = tab.IsMuted;
+            if (tab.WebView?.CoreWebView2 != null)
+                tab.WebView.CoreWebView2.IsMuted = true;
+        }
+    }
+
+    private void RestoreMuteStatesAfterPrivacy()
+    {
+        foreach (var tab in _allTabs)
+        {
+            bool wasMuted = _preLockMuteStates.TryGetValue(tab.Id, out var m) ? m : tab.IsMuted;
+            if (tab.WebView?.CoreWebView2 != null)
+                tab.WebView.CoreWebView2.IsMuted = wasMuted;
+        }
+        _preLockMuteStates.Clear();
+    }
+
+    // =========================================================================
+    // GLOBAL KEYBOARD SHORTCUTS (CHROME / ARC MUSCLE MEMORY)
+    // =========================================================================
+
+    private async void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isPinLocked) return;
+
+        var mods = Keyboard.Modifiers;
+        bool ctrl = (mods & ModifierKeys.Control) == ModifierKeys.Control;
+        bool shift = (mods & ModifierKeys.Shift) == ModifierKeys.Shift;
+        bool alt = (mods & ModifierKeys.Alt) == ModifierKeys.Alt;
+
+        // F11: Immersive Fullscreen
+        if (e.Key == Key.F11)
+        {
+            e.Handled = true;
+            ToggleFullScreenMode(!_isFullScreenF11);
+            return;
+        }
+
+        // F5: Reload
+        if (e.Key == Key.F5)
+        {
+            e.Handled = true;
+            Reload_Click(this, new RoutedEventArgs());
+            return;
+        }
+
+        // F12: DevTools
+        if (e.Key == Key.F12)
+        {
+            e.Handled = true;
+            _activeTab?.WebView?.CoreWebView2?.OpenDevToolsWindow();
+            return;
+        }
+
+        // Alt + Left / Right / D
+        if (alt && !ctrl && !shift)
+        {
+            var sysKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (sysKey == Key.Left) { e.Handled = true; Back_Click(this, new RoutedEventArgs()); return; }
+            if (sysKey == Key.Right) { e.Handled = true; Forward_Click(this, new RoutedEventArgs()); return; }
+            if (sysKey == Key.D) { e.Handled = true; UrlTextBox.Focus(); UrlTextBox.SelectAll(); return; }
+        }
+
+        if (!ctrl) return;
+
+        // Ctrl + Shift combinations
+        if (shift)
+        {
+            switch (e.Key)
+            {
+                case Key.N:
+                    e.Handled = true;
+                    NewIncognitoTab_Click(this, new RoutedEventArgs());
+                    return;
+                case Key.T:
+                    e.Handled = true;
+                    if (_recentlyClosed.TryPop(out var last))
+                    {
+                        if (last.SpaceId != _activeSpaceId) SwitchToSpace(last.SpaceId);
+                        CreateAndSelectTab(last.Url, isIncognito: false, spaceId: last.SpaceId);
+                        ShowToast($"↺ Đã mở lại tab: {last.Title}");
+                    }
+                    return;
+                case Key.C:
+                    e.Handled = true;
+                    CopyCleanUrl_Click(this, new RoutedEventArgs());
+                    return;
+                case Key.S:
+                    e.Handled = true;
+                    await RunScreenshotAsync(fullPage: false);
+                    return;
+                case Key.M:
+                    e.Handled = true;
+                    ToggleDrawer("notes");
+                    return;
+                case Key.L:
+                    e.Handled = true;
+                    LockBrowserWithPin();
+                    return;
+                case Key.Tab:
+                    e.Handled = true;
+                    CycleTab(-1);
+                    return;
+            }
+            return;
+        }
+
+        // Pure Ctrl combinations
+        switch (e.Key)
+        {
+            case Key.T:
+                e.Handled = true;
+                NewTab_Click(this, new RoutedEventArgs());
+                break;
+            case Key.W:
+                e.Handled = true;
+                if (_activeTab != null) CloseTab(_activeTab);
+                break;
+            case Key.L:
+                e.Handled = true;
+                UrlTextBox.Focus();
+                UrlTextBox.SelectAll();
+                break;
+            case Key.K:
+                e.Handled = true;
+                ShowCommandPalette();
+                break;
+            case Key.B:
+                e.Handled = true;
+                ToggleSidebar_Click(this, new RoutedEventArgs());
+                break;
+            case Key.R:
+                e.Handled = true;
+                Reload_Click(this, new RoutedEventArgs());
+                break;
+            case Key.D:
+                e.Handled = true;
+                ToggleBookmark_Click(this, new RoutedEventArgs());
+                break;
+            case Key.J:
+                e.Handled = true;
+                ToggleDrawer("downloads");
+                break;
+            case Key.Tab:
+                e.Handled = true;
+                CycleTab(+1);
+                break;
+            case Key.D1: case Key.D2: case Key.D3: case Key.D4: case Key.D5:
+            case Key.D6: case Key.D7: case Key.D8: case Key.D9:
+                e.Handled = true;
+                int targetIdx = e.Key == Key.D9
+                    ? _visibleSpaceTabs.Count - 1
+                    : (e.Key - Key.D1);
+                if (targetIdx >= 0 && targetIdx < _visibleSpaceTabs.Count)
+                    TabsListBox.SelectedIndex = targetIdx;
+                break;
+        }
+    }
+
+    private void CycleTab(int delta)
+    {
+        if (_visibleSpaceTabs.Count <= 1) return;
+        int cur = Math.Max(0, TabsListBox.SelectedIndex);
+        int next = (cur + delta + _visibleSpaceTabs.Count) % _visibleSpaceTabs.Count;
+        TabsListBox.SelectedIndex = next;
+    }
+
+    private void ToggleFullScreenMode(bool enable)
+    {
+        _isFullScreenF11 = enable;
+        if (enable)
+        {
+            _preFullScreenState = WindowState;
+            SidebarCol.Width = new GridLength(0);
+            WindowState = WindowState.Maximized;
+            ShowToast("Đã bật Toàn màn hình (Bấm F11 để thoát)");
+        }
+        else
+        {
+            ApplySidebarCompactVisual(_storage.Settings.SidebarCompact);
+            WindowState = _preFullScreenState;
+        }
+    }
+
+    // =========================================================================
+    // MULTI-PROFILE SWITCHER & GUEST MODE (CHROME-STYLE)
+    // =========================================================================
+
+    private void UpdateProfilePillVisual()
+    {
+        if (_isGuestMode)
+        {
+            TopProfileNameText.Text = "Khách";
+            ProfileTitleBadge.Text = "  •  👤 Chế độ Khách";
+            TopAvatarCircle.Fill = new SolidColorBrush(Color.FromRgb(100, 116, 139));
+            TopAvatarLetter.Text = "👤";
+            TopAvatarLetter.Visibility = Visibility.Visible;
+            TopAvatarImgCircle.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var prof = _activeProfile;
+        if (prof == null) return;
+
+        ProfileManagerService.LoadAvatarImage(prof);
+        TopProfileNameText.Text = prof.Name;
+        ProfileTitleBadge.Text = $"  •  {prof.Name}";
+
+        try
+        {
+            TopAvatarCircle.Fill = (SolidColorBrush)new BrushConverter().ConvertFromString(prof.AccentHex)!;
+        }
+        catch { }
+
+        if (prof.HasAvatarImage && prof.AvatarImage != null)
+        {
+            TopAvatarImgBrush.ImageSource = prof.AvatarImage;
+            TopAvatarImgCircle.Visibility = Visibility.Visible;
+            TopAvatarLetter.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            TopAvatarLetter.Text = prof.InitialLetter;
+            TopAvatarLetter.Visibility = Visibility.Visible;
+            TopAvatarImgCircle.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ProfileMenuBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _profileManager.Load();
+        var menu = new ContextMenu();
+
+        if (_isGuestMode)
+        {
+            var mGuestInfo = new System.Windows.Controls.MenuItem { Header = "👤 Đang ở Chế độ Khách (Không lưu dữ liệu)", IsEnabled = false };
+            menu.Items.Add(mGuestInfo);
+        }
+        else if (_activeProfile != null)
+        {
+            var current = _profileManager.GetByIdOrDefault(_activeProfile.Id);
+            _activeProfile = current;
+
+            var mCurrent = new System.Windows.Controls.MenuItem
+            {
+                Header = $"● {current.Name}" + (string.IsNullOrWhiteSpace(current.Subtitle) ? "" : $" ({current.Subtitle})"),
+                IsEnabled = false
+            };
+            menu.Items.Add(mCurrent);
+
+            var mEdit = new System.Windows.Controls.MenuItem { Header = "✏ Đổi tên & Ảnh đại diện hồ sơ này" };
+            mEdit.Click += (_, _) =>
+            {
+                var dlg = new ProfileEditorDialog(current) { Owner = this };
+                if (dlg.ShowDialog() == true)
+                {
+                    _profileManager.UpdateProfile(
+                        current,
+                        dlg.ResultName,
+                        dlg.ResultSubtitle,
+                        dlg.ResultAccentHex,
+                        dlg.SelectedNewAvatarPath,
+                        dlg.ClearExistingAvatar);
+                    _activeProfile = current;
+                    UpdateProfilePillVisual();
+                    ShowToast($"✅ Đã cập nhật hồ sơ \"{current.Name}\"!");
+                }
+            };
+            menu.Items.Add(mEdit);
+        }
+
+        // List all other profiles to launch in separate isolated windows side-by-side
+        var others = _profileManager.Registry.Profiles
+            .Where(p => _isGuestMode || !p.Id.Equals(_activeProfile?.Id, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (others.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var mHeader = new System.Windows.Controls.MenuItem { Header = "Hồ sơ khác (Mở cửa sổ riêng tách Cookie):", IsEnabled = false };
+            menu.Items.Add(mHeader);
+
+            foreach (var prof in others)
+            {
+                var target = prof;
+                var sub = string.IsNullOrWhiteSpace(target.Subtitle) ? "" : $" — {target.Subtitle}";
+                var item = new System.Windows.Controls.MenuItem { Header = $"👤 {target.Name}{sub}" };
+                item.Click += (_, _) => SpawnProfileProcess($"--profile={target.Id}");
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Items.Add(new Separator());
+
+        var mAdd = new System.Windows.Controls.MenuItem { Header = "＋ Thêm hồ sơ mới..." };
+        mAdd.Click += (_, _) =>
+        {
+            var dlg = new ProfileEditorDialog(editingProfile: null) { Owner = this };
+            if (dlg.ShowDialog() == true)
+            {
+                var created = _profileManager.CreateProfile(
+                    dlg.ResultName,
+                    dlg.ResultSubtitle,
+                    dlg.ResultAccentHex,
+                    dlg.SelectedNewAvatarPath);
+                ShowToast($"✅ Đã tạo hồ sơ \"{created.Name}\" — Đang mở cửa sổ riêng...");
+                SpawnProfileProcess($"--profile={created.Id}");
+            }
+        };
+        menu.Items.Add(mAdd);
+
+        var mGuest = new System.Windows.Controls.MenuItem { Header = "🕶 Mở cửa sổ Chế độ Khách (Guest mode)" };
+        mGuest.Click += (_, _) => SpawnProfileProcess("--guest");
+        menu.Items.Add(mGuest);
+
+        var mPicker = new System.Windows.Controls.MenuItem { Header = "👥 Mở màn hình Chọn tài khoản (\"Ai đang dùng?\")" };
+        mPicker.Click += (_, _) => OpenProfilePickerWindow();
+        menu.Items.Add(mPicker);
+
+        menu.PlacementTarget = ProfileMenuBtn;
+        menu.IsOpen = true;
+    }
+
+    private void OpenProfilePickerWindow()
+    {
+        _profileManager.Load();
+        var picker = new ProfilePickerWindow(_profileManager, spawnNewProcessOnSelect: true);
+        picker.Show();
+    }
+
+    private void SettingShowPickerOnStart_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isSuppressingSettingEvents) return;
+        _profileManager.Load();
+        _profileManager.Registry.ShowOnStartup = SettingShowPickerOnStartChk.IsChecked == true;
+        _profileManager.Save();
+        ShowToast(_profileManager.Registry.ShowOnStartup
+            ? "👥 Đã bật màn hình Chọn tài khoản khi khởi động."
+            : "Đã tắt màn hình Chọn tài khoản (sẽ vào thẳng hồ sơ gần nhất).");
+    }
+
+    private static void SpawnProfileProcess(string arguments)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = arguments,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch { }
+    }
+
+    // =========================================================================
+    // HELPERS
+    // =========================================================================
+
+    private void ShowToast(string message)
+    {
+        ToastMessageText.Text = message;
+        ToastBar.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private static void OpenFileOrFolderWithExplorer(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    private static string GetUniquePath(string fullPath)
+    {
+        if (!File.Exists(fullPath)) return fullPath;
+        var dir = Path.GetDirectoryName(fullPath) ?? "";
+        var stem = Path.GetFileNameWithoutExtension(fullPath);
+        var ext = Path.GetExtension(fullPath);
+        int idx = 1;
+        string candidate;
+        do
+        {
+            candidate = Path.Combine(dir, $"{stem} ({idx++}){ext}");
+        } while (File.Exists(candidate));
+        return candidate;
+    }
+}
