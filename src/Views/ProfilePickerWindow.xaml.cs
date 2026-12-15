@@ -13,7 +13,7 @@ namespace LiteBrowser.Views;
 
 public sealed class AddProfileCardPlaceholder { }
 
-public partial class ProfilePickerWindow : FluentWindow
+public partial class ProfilePickerWindow : Window
 {
     private readonly ProfileManagerService _profileManager;
     private readonly bool _spawnNewProcessOnSelect;
@@ -27,6 +27,7 @@ public partial class ProfilePickerWindow : FluentWindow
         _spawnNewProcessOnSelect = spawnNewProcessOnSelect;
 
         ProfilesItemsControl.ItemsSource = _items;
+        SourceInitialized += (_, _) => ThemeManagerService.ApplyWindowTitleBarTheme(this, ThemeManagerService.IsDarkActive);
         Loaded += (_, _) =>
         {
             var work = SystemParameters.WorkArea;

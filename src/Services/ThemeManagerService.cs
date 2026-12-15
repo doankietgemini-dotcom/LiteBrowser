@@ -1,5 +1,7 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
 using Wpf.Ui.Appearance;
@@ -8,11 +10,29 @@ namespace LiteBrowser.Services;
 
 public static class ThemeManagerService
 {
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     public static bool IsDarkActive { get; private set; }
     public static string CurrentMode { get; private set; } = "Light";
     public static event Action<bool>? ThemeChanged;
 
     private static bool _systemListenerHooked;
+
+    public static void ApplyWindowTitleBarTheme(Window? window, bool isDark)
+    {
+        if (window == null) return;
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int darkVal = isDark ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkVal, sizeof(int));
+        }
+        catch { }
+    }
 
     public static void ApplyTheme(string mode)
     {
@@ -127,6 +147,15 @@ public static class ThemeManagerService
             SetBrush(res, "LbToastText", "#1E1B4B");
             SetBrush(res, "LbDangerBg", "#FEE2E2");
             SetBrush(res, "LbDangerText", "#B91C1C");
+        }
+
+        // Sync native Windows 11 titlebar Dark/Light color on all open windows
+        if (Application.Current != null)
+        {
+            foreach (Window w in Application.Current.Windows)
+            {
+                ApplyWindowTitleBarTheme(w, dark);
+            }
         }
 
         ThemeChanged?.Invoke(dark);

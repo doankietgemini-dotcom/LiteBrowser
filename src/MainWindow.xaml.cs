@@ -21,7 +21,7 @@ using Wpf.Ui.Controls;
 
 namespace LiteBrowser;
 
-public partial class MainWindow : FluentWindow
+public partial class MainWindow : Window
 {
     private readonly StorageService _storage = new();
     private readonly ProfileManagerService _profileManager = new();
@@ -102,6 +102,7 @@ public partial class MainWindow : FluentWindow
 
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+        SourceInitialized += (_, _) => ThemeManagerService.ApplyWindowTitleBarTheme(this, ThemeManagerService.IsDarkActive);
         StateChanged += (_, _) => InvalidateVisual();
     }
 
@@ -265,7 +266,7 @@ public partial class MainWindow : FluentWindow
             _ => "#6366F1"
         };
 
-        SpaceHeaderBadge.Text = $"  •  {spaceLabel}";
+        UpdateWindowTitle();
         var accentBrush = (SolidColorBrush)new BrushConverter().ConvertFromString(accentHex)!;
         var idleBg = (Brush)(Application.Current.TryFindResource("LbBgCard") ?? Brushes.Transparent);
         var idleFg = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
@@ -586,7 +587,7 @@ public partial class MainWindow : FluentWindow
                 tab.Title = core.DocumentTitle;
                 if (tab == _activeTab)
                 {
-                    Title = $"{tab.Title} — LiteBrowser";
+                    UpdateWindowTitle();
                 }
                 if (!tab.IsIncognito)
                 {
@@ -1867,7 +1868,15 @@ public partial class MainWindow : FluentWindow
     private void ApplyAlwaysOnTopVisual(bool onTop)
     {
         Topmost = onTop;
-        TopPinIndicator.Visibility = onTop ? Visibility.Visible : Visibility.Collapsed;
+        UpdateWindowTitle();
+    }
+
+    private void UpdateWindowTitle()
+    {
+        var tabTitle = string.IsNullOrWhiteSpace(_activeTab?.Title) ? "LiteBrowser" : _activeTab.Title;
+        var profLabel = _isGuestMode ? "Khách" : (_activeProfile?.Name ?? "Hồ sơ");
+        var pinLabel = _storage.Settings.AlwaysOnTop ? " [📌 Ghim nổi]" : "";
+        Title = $"{tabTitle} — {profLabel} • LiteBrowser{pinLabel}";
     }
 
     // =========================================================================
@@ -2882,11 +2891,11 @@ public partial class MainWindow : FluentWindow
         if (_isGuestMode)
         {
             TopProfileNameText.Text = "Khách";
-            ProfileTitleBadge.Text = "  •  👤 Chế độ Khách";
             TopAvatarCircle.Fill = new SolidColorBrush(Color.FromRgb(100, 116, 139));
             TopAvatarLetter.Text = "👤";
             TopAvatarLetter.Visibility = Visibility.Visible;
             TopAvatarImgCircle.Visibility = Visibility.Collapsed;
+            UpdateWindowTitle();
             return;
         }
 
@@ -2895,7 +2904,7 @@ public partial class MainWindow : FluentWindow
 
         ProfileManagerService.LoadAvatarImage(prof);
         TopProfileNameText.Text = prof.Name;
-        ProfileTitleBadge.Text = $"  •  {prof.Name}";
+        UpdateWindowTitle();
 
         try
         {

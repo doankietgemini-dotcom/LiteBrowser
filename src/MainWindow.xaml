@@ -1,42 +1,26 @@
-﻿<ui:FluentWindow x:Class="LiteBrowser.MainWindow"
-                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 Title="LiteBrowser"
-                 Icon="pack://application:,,,/Assets/app.ico"
-                 Width="1120" Height="660"
-                 MinWidth="680" MinHeight="460"
-                 WindowStartupLocation="CenterScreen"
-                 WindowState="Maximized"
-                 ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="None"
-                 WindowCornerPreference="Round"
-                 Background="{DynamicResource LbBgBase}"
-                 Foreground="{DynamicResource LbTextPrimary}"
-                 PreviewKeyDown="MainWindow_PreviewKeyDown">
+﻿<Window x:Class="LiteBrowser.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="LiteBrowser"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="1120" Height="660"
+        MinWidth="680" MinHeight="460"
+        WindowStartupLocation="CenterScreen"
+        WindowState="Maximized"
+        Background="{DynamicResource LbBgBase}"
+        Foreground="{DynamicResource LbTextPrimary}"
+        PreviewKeyDown="MainWindow_PreviewKeyDown">
     <Grid Background="{DynamicResource LbBgBase}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="30" />
             <RowDefinition Height="42" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ROW 0: Slim Native Win11 Mica TitleBar -->
-        <Grid Grid.Row="0" Background="{DynamicResource LbBgTitleBar}">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False">
-                <Image Source="pack://application:,,,/Assets/logo.png" Width="17" Height="17" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                <TextBlock Text="LiteBrowser" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource LbAccentText}" VerticalAlignment="Center" />
-                <TextBlock x:Name="ProfileTitleBadge" Text="" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LbTextPrimary}" VerticalAlignment="Center" />
-                <TextBlock x:Name="SpaceHeaderBadge" Text="  •  🏠 Cá nhân" FontSize="11.5" Foreground="{DynamicResource LbTextSecondary}" VerticalAlignment="Center" />
-                <TextBlock x:Name="TopPinIndicator" Text="  •  📌 Đang ghim nổi" FontSize="11.5" Foreground="#0284C7" Visibility="Collapsed" VerticalAlignment="Center" />
-            </StackPanel>
-            <ui:TitleBar x:Name="AppTitleBar" Height="30" ShowMaximize="True" ShowMinimize="True" />
-        </Grid>
-
-        <!-- ROW 1: Compact Arc/Zen OmniBar & Quick Utility Strip -->
-        <Border Grid.Row="1" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,4">
+        <!-- ROW 0: Compact Arc/Zen OmniBar & Quick Utility Strip -->
+        <Border Grid.Row="0" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,4">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -161,8 +145,8 @@
             </Grid>
         </Border>
 
-        <!-- ROW 2: Non-Intrusive Prompt Bars (Save Password & Blocked Popup — Zero HWND overlap!) -->
-        <StackPanel Grid.Row="2">
+        <!-- ROW 1: Non-Intrusive Prompt Bars (Save Password & Blocked Popup — Zero HWND overlap!) -->
+        <StackPanel Grid.Row="1">
             <Border x:Name="SavePasswordBar"
                     Background="{DynamicResource LbToastBg}"
                     BorderBrush="{DynamicResource LbAccent}"
@@ -209,8 +193,8 @@
             </Border>
         </StackPanel>
 
-        <!-- ROW 3: Main Browser Workspace (Vertical Sidebar + Framed Web Canvas + Sliding Drawer) -->
-        <Grid x:Name="WorkspaceGrid" Grid.Row="3">
+        <!-- ROW 2: Main Browser Workspace (Vertical Sidebar + Framed Web Canvas + Sliding Drawer) -->
+        <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarCol" Width="218" />
                 <ColumnDefinition Width="*" />
@@ -997,7 +981,7 @@
         </Grid>
 
         <!-- Full-Window PIN Lock Screen -->
-        <Grid x:Name="LockScreenOverlay" Grid.Row="1" Grid.RowSpan="3" Background="{DynamicResource LbBgBase}" Visibility="Collapsed">
+        <Grid x:Name="LockScreenOverlay" Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource LbBgBase}" Visibility="Collapsed">
             <Border Width="340" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbAccent}" BorderThickness="1.5" CornerRadius="14" Padding="24">
                 <StackPanel>
@@ -1009,9 +993,9 @@
             </Border>
         </Grid>
 
-        <!-- ROW 4: Non-Intrusive Bottom Toast Notification Strip -->
+        <!-- ROW 3: Non-Intrusive Bottom Toast Notification Strip -->
         <Border x:Name="ToastBar"
-                Grid.Row="4"
+                Grid.Row="3"
                 Background="{DynamicResource LbToastBg}"
                 BorderBrush="{DynamicResource LbAccent}"
                 BorderThickness="0,1,0,0"
@@ -1020,4 +1004,4 @@
             <TextBlock x:Name="ToastMessageText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LbToastText}" />
         </Border>
     </Grid>
-</ui:FluentWindow>
+</Window>
