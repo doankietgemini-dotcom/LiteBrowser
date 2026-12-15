@@ -537,7 +537,8 @@ public partial class MainWindow : Window
                 tab.IsReaderMode = false;
                 if (tab == _activeTab)
                 {
-                    ReloadBtn.Content = "✕";
+                    ReloadIconView.Visibility = Visibility.Collapsed;
+                    StopIconView.Visibility = Visibility.Visible;
                     if (!UrlTextBox.IsKeyboardFocusWithin && !args.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && args.Uri != "about:blank")
                         UrlTextBox.Text = args.Uri;
                 }
@@ -623,7 +624,11 @@ public partial class MainWindow : Window
             core.NavigationCompleted += async (_, _) =>
             {
                 tab.IsLoading = false;
-                if (tab == _activeTab) ReloadBtn.Content = "↻";
+                if (tab == _activeTab)
+                {
+                    ReloadIconView.Visibility = Visibility.Visible;
+                    StopIconView.Visibility = Visibility.Collapsed;
+                }
                 UpdateNavigationButtonsState();
 
                 bool isBg = tab != _activeTab && tab != _splitTab;
@@ -1021,6 +1026,9 @@ public partial class MainWindow : Window
         var core = _activeTab?.WebView?.CoreWebView2;
         BackBtn.IsEnabled = core?.CanGoBack == true;
         ForwardBtn.IsEnabled = core?.CanGoForward == true;
+        bool isLoading = _activeTab?.IsLoading == true;
+        ReloadIconView.Visibility = isLoading ? Visibility.Collapsed : Visibility.Visible;
+        StopIconView.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SearchEngineBadge_Click(object sender, RoutedEventArgs e)
@@ -1051,9 +1059,10 @@ public partial class MainWindow : Window
     private void UpdateBookmarkStarVisual()
     {
         bool starred = _storage.IsBookmarked(_activeTab?.Url);
-        BookmarkStarBtn.Content = starred ? "★" : "☆";
+        var goldBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+        BookmarkStarPath.Fill = starred ? goldBrush : Brushes.Transparent;
         BookmarkStarBtn.Foreground = starred
-            ? new SolidColorBrush(Color.FromRgb(245, 158, 11))
+            ? goldBrush
             : (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
     }
 
@@ -1073,14 +1082,14 @@ public partial class MainWindow : Window
         int tabCount = _activeTab?.BlockedAdsCount ?? 0;
         if (_storage.Settings.AdBlockEnabled)
         {
-            AdBlockBadgeBtn.Content = $"🛡 {tabCount}";
+            AdBlockCountText.Text = tabCount.ToString();
             AdBlockBadgeBtn.Foreground = new SolidColorBrush(ThemeManagerService.IsDarkActive
                 ? Color.FromRgb(52, 211, 153)
                 : Color.FromRgb(5, 150, 105));
         }
         else
         {
-            AdBlockBadgeBtn.Content = "🛡 Tắt";
+            AdBlockCountText.Text = "Tắt";
             AdBlockBadgeBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextSecondary") ?? Brushes.Gray);
         }
         AdBlockStatsLabel.Text = $"Đang nạp: {_adBlock.RuleCount:N0} domain  •  Đã chặn tổng: {_adBlock.TotalBlockedCount:N0}";
@@ -1116,7 +1125,7 @@ public partial class MainWindow : Window
 
     private void ApplySidebarCompactVisual(bool hideBookmarksBar)
     {
-        BookmarksBarRow.Height = new GridLength(hideBookmarksBar ? 0 : 30);
+        BookmarksBarRow.Height = new GridLength(hideBookmarksBar ? 0 : 34);
         BookmarksBarBorder.Visibility = hideBookmarksBar ? Visibility.Collapsed : Visibility.Visible;
         UpdateRamMeter();
     }
@@ -3147,7 +3156,7 @@ public partial class MainWindow : Window
     {
         if (_isGuestMode || _activeTab == null || _activeTab.IsIncognito)
         {
-            PasswordKeyBtn.Content = "🔑";
+            PasswordCountText.Visibility = Visibility.Collapsed;
             PasswordKeyBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
             return;
         }
@@ -3155,12 +3164,13 @@ public partial class MainWindow : Window
         var matches = _passwordVault.GetMatchesForUrl(_activeTab.Url);
         if (matches.Count > 0)
         {
-            PasswordKeyBtn.Content = $"🔑 {matches.Count}";
+            PasswordCountText.Text = matches.Count.ToString();
+            PasswordCountText.Visibility = Visibility.Visible;
             PasswordKeyBtn.Foreground = new SolidColorBrush(Color.FromRgb(217, 119, 6));
         }
         else
         {
-            PasswordKeyBtn.Content = "🔑";
+            PasswordCountText.Visibility = Visibility.Collapsed;
             PasswordKeyBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
         }
     }

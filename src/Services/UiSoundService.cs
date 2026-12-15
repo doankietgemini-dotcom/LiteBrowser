@@ -21,25 +21,25 @@ public static class UiSoundService
 
     static UiSoundService()
     {
-        // Opening tab: crisp bright upward bubble pop (360 Hz -> 860 Hz, 68 ms)
+        // Opening tab: crystalline upward water-drop "bloop" (Minnaert bubble resonance: pure sine 520 Hz -> 1480 Hz)
         var openWav = GeneratePopWav(
-            startFreqHz: 360.0,
-            endFreqHz: 860.0,
-            durationMs: 68,
-            sweepExponent: 0.72,
-            decayRate: 46.0,
-            harmonicMix: 0.16,
-            volume: 0.28);
+            startFreqHz: 520.0,
+            endFreqHz: 1480.0,
+            durationMs: 78,
+            sweepExponent: 1.65,
+            decayRate: 28.0,
+            harmonicMix: 0.0,
+            volume: 0.27);
 
-        // Closing tab: soft lower downward pop/bloop (540 Hz -> 205 Hz, 74 ms)
+        // Closing tab: crystalline soft downward droplet (pure sine 820 Hz -> 350 Hz)
         var closeWav = GeneratePopWav(
-            startFreqHz: 540.0,
-            endFreqHz: 205.0,
-            durationMs: 74,
-            sweepExponent: 0.85,
-            decayRate: 40.0,
-            harmonicMix: 0.12,
-            volume: 0.26);
+            startFreqHz: 820.0,
+            endFreqHz: 350.0,
+            durationMs: 72,
+            sweepExponent: 1.35,
+            decayRate: 32.0,
+            harmonicMix: 0.0,
+            volume: 0.24);
 
         _openPopPtr = PinToUnmanaged(openWav);
         _closePopPtr = PinToUnmanaged(closeWav);

@@ -13,16 +13,16 @@
         PreviewKeyDown="MainWindow_PreviewKeyDown">
     <Grid Background="{DynamicResource LbBgBase}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="36" />
-            <RowDefinition Height="42" />
-            <RowDefinition x:Name="BookmarksBarRow" Height="30" />
+            <RowDefinition Height="40" />
+            <RowDefinition Height="46" />
+            <RowDefinition x:Name="BookmarksBarRow" Height="34" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- ROW 0: Chrome-Style Horizontal Tab Strip -->
-        <Border Grid.Row="0" Background="{DynamicResource LbBgTitleBar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="6,4,8,0">
+        <Border Grid.Row="0" Background="{DynamicResource LbBgTitleBar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,5,10,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -33,13 +33,19 @@
                 <!-- Left: Tab Search / Spaces Switcher (like Chrome's top-left v chevron) -->
                 <Button x:Name="SpacesDropdownBtn"
                         Grid.Column="0"
-                        Content="⌄"
-                        Style="{StaticResource IconToolBtn}"
-                        Height="28" MinWidth="28" Padding="6,0"
-                        Margin="0,0,4,3"
-                        FontSize="14"
+                        Style="{StaticResource ChromeCircleBtn}"
+                        Width="30" Height="30"
+                        Margin="0,0,6,3"
                         Click="SpacesDropdownBtn_Click"
-                        ToolTip="Chuyển Không gian (Cá nhân / Việc / Học) hoặc tìm tab nhanh (Ctrl+K)" />
+                        ToolTip="Chuyển Không gian (Cá nhân / Việc / Học) hoặc tìm tab nhanh (Ctrl+K)">
+                    <Viewbox Width="15" Height="15">
+                        <Canvas Width="20" Height="20">
+                            <Path Data="M 4.5,7.5 L 10,13 L 15.5,7.5"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="2.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Canvas>
+                    </Viewbox>
+                </Button>
 
                 <!-- Center: Horizontal Scrollable Tabs + New Tab (+) Button -->
                 <Grid Grid.Column="1" HorizontalAlignment="Left">
@@ -69,12 +75,12 @@
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
                                             <Border x:Name="TabCard"
-                                                    MinWidth="115" MaxWidth="220" Height="31"
+                                                    MinWidth="128" MaxWidth="235" Height="34"
                                                     Background="Transparent"
                                                     BorderBrush="Transparent"
                                                     BorderThickness="1,1,1,0"
-                                                    CornerRadius="8,8,0,0"
-                                                    Padding="8,0,6,0"
+                                                    CornerRadius="9,9,0,0"
+                                                    Padding="10,0,7,0"
                                                     Cursor="Hand">
                                                 <ContentPresenter VerticalAlignment="Center" />
                                             </Border>
@@ -165,27 +171,27 @@
                                     <!-- Title -->
                                     <TextBlock Grid.Column="1"
                                                Text="{Binding Title}"
-                                               FontSize="12"
+                                               FontSize="12.5"
                                                Foreground="{DynamicResource LbTextPrimary}"
                                                VerticalAlignment="Center"
-                                               Margin="6,0,4,0"
+                                               Margin="7,0,4,0"
                                                TextTrimming="CharacterEllipsis" />
 
                                     <!-- Status Badge (Frozen / Unloaded / Incognito / Loading) -->
                                     <TextBlock Grid.Column="2"
                                                Text="{Binding StatusBadge}"
-                                               FontSize="10.5"
+                                               FontSize="11.5"
                                                Foreground="#0284C7"
                                                VerticalAlignment="Center"
-                                               Margin="1,0" />
+                                               Margin="2,0" />
 
                                     <!-- Audio Mute Button -->
                                     <Button Grid.Column="3"
                                             Content="{Binding AudioButtonText}"
                                             Tag="{Binding}"
                                             Padding="2,0"
-                                            MinWidth="18" Height="18"
-                                            FontSize="10"
+                                            MinWidth="22" Height="22"
+                                            FontSize="12"
                                             Click="TabAudioMuteBtn_Click"
                                             ToolTip="Bật / Tắt tiếng tab này">
                                         <Button.Style>
@@ -202,56 +208,79 @@
 
                                     <!-- Close Tab Button -->
                                     <Button Grid.Column="4"
-                                            Content="✕"
                                             Tag="{Binding}"
-                                            Style="{StaticResource IconToolBtn}"
-                                            MinWidth="18" Height="18"
-                                            Padding="1,0"
-                                            FontSize="9.5"
+                                            Style="{StaticResource ChromeCircleBtn}"
+                                            Width="22" Height="22"
                                             Foreground="{DynamicResource LbTextSecondary}"
                                             Click="CloseTabBtn_Click"
-                                            ToolTip="Đóng tab (Ctrl+W hoặc Chuột giữa)" />
+                                            ToolTip="Đóng tab (Ctrl+W hoặc Chuột giữa)">
+                                        <Viewbox Width="10" Height="10">
+                                            <Canvas Width="12" Height="12">
+                                                <Path Data="M 2.2,2.2 L 9.8,9.8 M 9.8,2.2 L 2.2,9.8"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
 
                     <!-- + New Tab & Incognito Right Next to Tabs (like Chrome) -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,0,3">
-                        <Button Content="＋"
-                                Style="{StaticResource IconToolBtn}"
-                                Height="28" MinWidth="28" Padding="4,0"
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,3">
+                        <Button Style="{StaticResource ChromeCircleBtn}"
+                                Width="30" Height="30"
                                 Margin="0,0,2,0"
-                                FontSize="14"
                                 Click="NewTab_Click"
-                                ToolTip="Mở Tab mới (Ctrl+T)" />
-                        <Button Content="🔒"
-                                Style="{StaticResource IconToolBtn}"
-                                Height="28" MinWidth="26" Padding="4,0"
+                                ToolTip="Mở Tab mới (Ctrl+T)">
+                            <Viewbox Width="15" Height="15">
+                                <Canvas Width="20" Height="20">
+                                    <Path Data="M 10,3.2 L 10,16.8 M 3.2,10 L 16.8,10"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Button>
+                        <Button Style="{StaticResource ChromeCircleBtn}"
+                                Width="30" Height="30"
                                 Margin="0,0,4,0"
-                                FontSize="11.5"
                                 Click="NewIncognitoTab_Click"
-                                ToolTip="Mở Tab Ẩn danh mới (Ctrl+Shift+N)" />
+                                ToolTip="Mở Tab Ẩn danh mới (Ctrl+Shift+N)">
+                            <Viewbox Width="15" Height="15">
+                                <Canvas Width="20" Height="20">
+                                    <Path Data="M 5,9.5 L 15,9.5 A 1.5,1.5 0 0 1 16.5,11 L 16.5,16 A 1.5,1.5 0 0 1 15,17.5 L 5,17.5 A 1.5,1.5 0 0 1 3.5,16 L 3.5,11 A 1.5,1.5 0 0 1 5,9.5 Z M 6.8,9.5 L 6.8,6.5 A 3.2,3.2 0 0 1 13.2,6.5 L 13.2,9.5"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Button>
                     </StackPanel>
                 </Grid>
 
                 <!-- Right: Compact RAM Meter & 1-Click Sleep Background Tabs -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,3">
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,3">
                     <TextBlock x:Name="RamUsageText"
                                Text="⚡ -- MB"
-                               FontSize="11"
+                               FontSize="12"
                                FontWeight="SemiBold"
                                Foreground="#059669"
                                VerticalAlignment="Center"
                                Margin="0,0,6,0" />
                     <Button x:Name="SleepAllBgBtn"
-                            Content="❄"
-                            Style="{StaticResource IconToolBtn}"
-                            Height="24" MinWidth="26" Padding="5,0"
-                            FontSize="12"
+                            Style="{StaticResource ChromeCircleBtn}"
+                            Width="30" Height="30"
                             Foreground="#0284C7"
                             Click="SleepAllBackground_Click"
-                            ToolTip="Click: Đóng băng nhẹ mọi tab nền | Shift+Click: Xả sạch 100% RAM tab nền!" />
+                            ToolTip="Click: Đóng băng nhẹ mọi tab nền | Shift+Click: Xả sạch 100% RAM tab nền!">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 10,2.5 L 10,17.5 M 3.5,6.25 L 16.5,13.75 M 16.5,6.25 L 3.5,13.75"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -265,11 +294,44 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left Navigation Controls -->
+                <!-- Left Navigation Controls (Bold Chrome Vectors) -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BackBtn" Content="←" Style="{StaticResource IconToolBtn}" Click="Back_Click" ToolTip="Quay lại (Alt+Left)" />
-                    <Button x:Name="ForwardBtn" Content="→" Style="{StaticResource IconToolBtn}" Click="Forward_Click" ToolTip="Tiến tới (Alt+Right)" />
-                    <Button x:Name="ReloadBtn" Content="↻" Style="{StaticResource IconToolBtn}" Click="Reload_Click" ToolTip="Tải lại trang (Ctrl+R / F5)" />
+                    <Button x:Name="BackBtn" Style="{StaticResource ChromeCircleBtn}" Margin="0,0,2,0" Click="Back_Click" ToolTip="Quay lại (Alt+Left)">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 16.2,10 L 3.8,10 M 9.5,4.2 L 3.8,10 L 9.5,15.8"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <Button x:Name="ForwardBtn" Style="{StaticResource ChromeCircleBtn}" Margin="0,0,2,0" Click="Forward_Click" ToolTip="Tiến tới (Alt+Right)">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 3.8,10 L 16.2,10 M 10.5,4.2 L 16.2,10 L 10.5,15.8"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <Button x:Name="ReloadBtn" Style="{StaticResource ChromeCircleBtn}" Click="Reload_Click" ToolTip="Tải lại trang (Ctrl+R / F5)">
+                        <Grid>
+                            <Viewbox x:Name="ReloadIconView" Width="18" Height="18">
+                                <Canvas Width="20" Height="20">
+                                    <Path Data="M 16.2,10 A 6.2,6.2 0 1 1 14.3,5.5 M 14.8,2.4 L 14.8,6.6 L 10.6,6.6"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
+                            <Viewbox x:Name="StopIconView" Width="16" Height="16" Visibility="Collapsed">
+                                <Canvas Width="20" Height="20">
+                                    <Path Data="M 4.5,4.5 L 15.5,15.5 M 15.5,4.5 L 4.5,15.5"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
+                    </Button>
                 </StackPanel>
 
                 <!-- Center Chrome-Style Rounded Pill OmniBar -->
@@ -279,7 +341,7 @@
                         Background="{DynamicResource LbBgInput}"
                         BorderBrush="{DynamicResource LbBorder}"
                         BorderThickness="1"
-                        CornerRadius="16"
+                        CornerRadius="18"
                         Padding="6,0">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -292,11 +354,10 @@
                         <Button x:Name="SearchEngineBadgeBtn"
                                 Grid.Column="0"
                                 Content="G"
-                                Style="{StaticResource IconToolBtn}"
-                                Height="24" MinWidth="26"
-                                Padding="6,1"
-                                FontSize="12"
-                                FontWeight="Bold"
+                                Style="{StaticResource ChromeCircleBtn}"
+                                Width="28" Height="28"
+                                FontSize="14.5"
+                                FontWeight="ExtraBold"
                                 Foreground="{DynamicResource LbAccentText}"
                                 Margin="0,0,4,0"
                                 Click="SearchEngineBadge_Click"
@@ -309,54 +370,105 @@
                                  BorderThickness="0"
                                  Foreground="{DynamicResource LbTextPrimary}"
                                  CaretBrush="{DynamicResource LbAccent}"
-                                 FontSize="13"
+                                 FontSize="13.5"
                                  VerticalContentAlignment="Center"
                                  KeyDown="UrlTextBox_KeyDown"
                                  GotKeyboardFocus="UrlTextBox_GotKeyboardFocus"
                                  PreviewMouseLeftButtonDown="UrlTextBox_PreviewMouseLeftButtonDown" />
 
-                        <!-- Inside-Right Minimal OmniBar Badges -->
+                        <!-- Inside-Right Bold Chrome OmniBar Badges -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="ZoomBadgeBtn" Content="100%" Style="{StaticResource IconToolBtn}" Height="24" Padding="6,1"
-                                    FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LbAccentText}"
+                            <Button x:Name="ZoomBadgeBtn" Content="100%" Style="{StaticResource IconToolBtn}" Height="28" MinWidth="42" Padding="8,1"
+                                    FontSize="12" FontWeight="Bold" Foreground="{DynamicResource LbAccentText}"
                                     Visibility="Collapsed"
                                     Click="ZoomBadgeBtn_Click"
                                     ToolTip="Tỉ lệ phóng to trang — Bấm để đặt lại 100% (Ctrl+0)" />
-                            <Button x:Name="PasswordKeyBtn" Content="🔑" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
-                                    FontSize="12.5" FontWeight="SemiBold"
+
+                            <Button x:Name="PasswordKeyBtn" Style="{StaticResource IconToolBtn}" Height="28" MinWidth="30" Padding="6,2"
                                     Click="PasswordKeyBtn_Click"
-                                    ToolTip="Điền nhanh tài khoản đã lưu hoặc mở Kho Mật khẩu (Mã hóa DPAPI)" />
-                            <Button x:Name="BookmarkStarBtn" Content="☆" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
-                                    FontSize="14"
+                                    ToolTip="Điền nhanh tài khoản đã lưu hoặc mở Kho Mật khẩu (Mã hóa DPAPI)">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="17" Height="17">
+                                        <Canvas Width="20" Height="20">
+                                            <Path Data="M 7,13.5 A 3.8,3.8 0 1 1 7,5.9 A 3.8,3.8 0 1 1 7,13.5 M 10.8,9.7 L 17.8,9.7 M 15,9.7 L 15,13.0 M 17.8,9.7 L 17.8,12.4"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock x:Name="PasswordCountText" Text="" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="BookmarkStarBtn" Style="{StaticResource ChromeCircleBtn}" Width="30" Height="30"
                                     Click="ToggleBookmark_Click"
-                                    ToolTip="Lưu / Bỏ Dấu trang này (Ctrl+D)" />
-                            <Button x:Name="AdBlockBadgeBtn" Content="🛡 0" Style="{StaticResource IconToolBtn}" Height="24" Padding="7,2"
-                                    FontSize="11.5" FontWeight="SemiBold" Foreground="#059669"
+                                    ToolTip="Lưu / Bỏ Dấu trang này (Ctrl+D)">
+                                <Viewbox Width="17" Height="17">
+                                    <Canvas Width="20" Height="20">
+                                        <Path x:Name="BookmarkStarPath"
+                                              Data="M 10,2.3 L 12.4,7.2 L 17.8,8.0 L 13.9,11.8 L 14.8,17.2 L 10,14.6 L 5.2,17.2 L 6.1,11.8 L 2.2,8.0 L 7.6,7.2 Z"
+                                              Fill="Transparent"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Canvas>
+                                </Viewbox>
+                            </Button>
+
+                            <Button x:Name="AdBlockBadgeBtn" Style="{StaticResource IconToolBtn}" Height="28" MinWidth="44" Padding="7,2"
+                                    Foreground="#059669"
                                     Click="ToggleAdBlockQuick_Click"
-                                    ToolTip="Chặn quảng cáo &amp; tracker tầng Network (Bấm để Bật/Tắt nhanh)" />
+                                    ToolTip="Chặn quảng cáo &amp; tracker tầng Network (Bấm để Bật/Tắt nhanh)">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="16" Height="16">
+                                        <Canvas Width="20" Height="20">
+                                            <Path Data="M 10,2.3 L 16.5,4.8 L 16.5,9.8 C 16.5,13.8 13.7,16.5 10,17.8 C 6.3,16.5 3.5,13.8 3.5,9.8 L 3.5,4.8 Z"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="2.1" StrokeLineJoin="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock x:Name="AdBlockCountText" Text="0" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,0,0" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Border>
 
-                <!-- Far Right Chrome-Style Minimal Actions: Video | Downloads | Profile Avatar | ⋮ Menu -->
+                <!-- Far Right Chrome-Style Bold Actions: Video | Downloads | Profile Avatar | ⋮ Menu -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="🎬" Style="{StaticResource IconToolBtn}" Foreground="#0284C7" FontSize="14"
+                    <Button Style="{StaticResource ChromeCircleBtn}" Foreground="#0284C7" Margin="0,0,2,0"
                             Click="OpenVideoDownloader_Click"
-                            ToolTip="Tải Video &amp; MP3 từ trang này (YouTube, TikTok, FB, Web)" />
-                    <Button x:Name="DownloadsTopBtn" Content="⬇" Style="{StaticResource IconToolBtn}"
+                            ToolTip="Tải Video &amp; MP3 từ trang này (YouTube, TikTok, FB, Web)">
+                        <Viewbox Width="19" Height="19">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 2.8,5.5 A 1.8,1.8 0 0 1 4.6,3.7 L 15.4,3.7 A 1.8,1.8 0 0 1 17.2,5.5 L 17.2,14.5 A 1.8,1.8 0 0 1 15.4,16.3 L 4.6,16.3 A 1.8,1.8 0 0 1 2.8,14.5 Z"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.0" StrokeLineJoin="Round" />
+                                <Path Data="M 8.2,7.1 L 13.5,10 L 8.2,12.9 Z"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+
+                    <Button x:Name="DownloadsTopBtn" Style="{StaticResource ChromeCircleBtn}" Margin="0,0,2,0"
                             Click="ToggleDownloadsDrawer_Click"
-                            ToolTip="Quản lý Tải xuống (Ctrl+J)" />
-                    <!-- Clean Circular Profile Avatar Button (just like Chrome!) -->
+                            ToolTip="Quản lý Tải xuống (Ctrl+J)">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 10,3.2 L 10,13.0 M 5.8,9.2 L 10,13.4 L 14.2,9.2 M 3.8,16.5 L 16.2,16.5"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+
+                    <!-- Clean Circular Profile Avatar Button (Chrome-sized 26x26) -->
                     <Button x:Name="ProfileMenuBtn"
-                            Style="{StaticResource IconToolBtn}"
-                            Height="28" MinWidth="28"
-                            Padding="3"
+                            Style="{StaticResource ChromeCircleBtn}"
                             Margin="2,0,2,0"
                             Click="ProfileMenuBtn_Click"
                             ToolTip="Đổi hồ sơ người dùng, thêm tài khoản hoặc Chế độ Khách">
-                        <Grid Width="22" Height="22">
+                        <Grid Width="26" Height="26">
                             <Ellipse x:Name="TopAvatarCircle" Fill="#4F46E5" />
-                            <TextBlock x:Name="TopAvatarLetter" Text="H" FontSize="10.5" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TopAvatarLetter" Text="H" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Ellipse x:Name="TopAvatarImgCircle" Visibility="Collapsed">
                                 <Ellipse.Fill>
                                     <ImageBrush x:Name="TopAvatarImgBrush" Stretch="UniformToFill" />
@@ -364,16 +476,23 @@
                             </Ellipse>
                         </Grid>
                     </Button>
-                    <!-- Chrome 3-Dot Menu (All categorized tools & drawers) -->
-                    <Button x:Name="ToolsHubBtn" Content="⋮" Style="{StaticResource IconToolBtn}" FontSize="16" FontWeight="Bold" MinWidth="28"
+
+                    <!-- Chrome 3-Dot Menu (Crisp Solid Dots) -->
+                    <Button x:Name="ToolsHubBtn" Style="{StaticResource ChromeCircleBtn}"
                             Click="ToolsHubBtn_Click"
-                            ToolTip="Menu LiteBrowser (Tiện ích, Split View, Ghi chú, Cài đặt...)" />
+                            ToolTip="Menu LiteBrowser (Tiện ích, Split View, Ghi chú, Cài đặt...)">
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <Ellipse Width="3.8" Height="3.8" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,1.4" />
+                            <Ellipse Width="3.8" Height="3.8" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,1.4" />
+                            <Ellipse Width="3.8" Height="3.8" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,1.4" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- ROW 2: Slim Chrome-Style Bookmarks / Favorites Bar (Toggleable via Ctrl+B) -->
-        <Border x:Name="BookmarksBarBorder" Grid.Row="2" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="10,0,10,3">
+        <Border x:Name="BookmarksBarBorder" Grid.Row="2" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="10,0,10,4">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -389,8 +508,8 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Button Margin="0,0,4,0"
-                                    Height="24"
-                                    Padding="8,1"
+                                    Height="27"
+                                    Padding="9,1"
                                     Tag="{Binding}"
                                     Style="{StaticResource IconToolBtn}"
                                     Click="FavoriteTile_Click"
@@ -404,19 +523,46 @@
                                     </ContextMenu>
                                 </Button.ContextMenu>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding ShortLabel}" FontWeight="Bold" FontSize="11.5" Foreground="{Binding AccentHex}" Margin="0,0,5,0" />
-                                    <TextBlock Text="{Binding Title}" FontSize="11.5" Foreground="{DynamicResource LbTextPrimary}" MaxWidth="90" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding ShortLabel}" FontWeight="ExtraBold" FontSize="12.5" Foreground="{Binding AccentHex}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding Title}" FontSize="12.5" Foreground="{DynamicResource LbTextPrimary}" MaxWidth="105" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </Button>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                <!-- Far Right of Bookmarks Bar (just like Chrome's "All Bookmarks") -->
+                <!-- Far Right of Bookmarks Bar (Chrome-style bold icons) -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="📁 Tất cả Dấu trang" Style="{StaticResource IconToolBtn}" Height="24" Padding="8,1" FontSize="11.5" Foreground="{DynamicResource LbTextSecondary}" Click="ToggleLibraryDrawer_Click" ToolTip="Xem toàn bộ Dấu trang &amp; Lịch sử" />
-                    <Button Content="📝" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="24" Padding="4,1" FontSize="11.5" Click="ToggleNotesDrawer_Click" ToolTip="Ghi chú nhanh Scratchpad (Ctrl+Shift+M)" />
-                    <Button Content="⚙" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="24" Padding="4,1" FontSize="11.5" Click="ToggleSettingsDrawer_Click" ToolTip="Cài đặt LiteBrowser" />
+                    <Button Style="{StaticResource IconToolBtn}" Height="28" Padding="9,2" Foreground="{DynamicResource LbTextSecondary}" Click="ToggleLibraryDrawer_Click" ToolTip="Xem toàn bộ Dấu trang &amp; Lịch sử">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Viewbox Width="16" Height="16" Margin="0,0,6,0">
+                                <Canvas Width="20" Height="20">
+                                    <Path Data="M 2.5,5.5 A 1.5,1.5 0 0 1 4,4 L 8.2,4 L 9.8,6 L 16,6 A 1.5,1.5 0 0 1 17.5,7.5 L 17.5,15 A 1.5,1.5 0 0 1 16,16.5 L 4,16.5 A 1.5,1.5 0 0 1 2.5,15 Z"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2.0" StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock Text="Tất cả Dấu trang" FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource ChromeCircleBtn}" Width="28" Height="28" Margin="2,0,0,0" Foreground="{DynamicResource LbTextSecondary}" Click="ToggleNotesDrawer_Click" ToolTip="Ghi chú nhanh Scratchpad (Ctrl+Shift+M)">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 4.5,3 L 15.5,3 A 1.5,1.5 0 0 1 17,4.5 L 17,15.5 A 1.5,1.5 0 0 1 15.5,17 L 4.5,17 A 1.5,1.5 0 0 1 3,15.5 L 3,4.5 A 1.5,1.5 0 0 1 4.5,3 Z M 6.5,7.5 L 13.5,7.5 M 6.5,10.8 L 13.5,10.8 M 6.5,14 L 10.5,14"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <Button Style="{StaticResource ChromeCircleBtn}" Width="28" Height="28" Margin="2,0,0,0" Foreground="{DynamicResource LbTextSecondary}" Click="ToggleSettingsDrawer_Click" ToolTip="Cài đặt LiteBrowser">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="20" Height="20">
+                                <Path Data="M 10,6.8 A 3.2,3.2 0 1 1 10,13.2 A 3.2,3.2 0 1 1 10,6.8 M 10,2.4 L 10,4.8 M 10,15.2 L 10,17.6 M 2.4,10 L 4.8,10 M 15.2,10 L 17.6,10 M 4.6,4.6 L 6.3,6.3 M 13.7,13.7 L 15.4,15.4 M 15.4,4.6 L 13.7,6.3 M 6.3,13.7 L 4.6,15.4"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.0" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
