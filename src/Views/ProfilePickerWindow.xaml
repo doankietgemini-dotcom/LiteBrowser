@@ -10,11 +10,11 @@
                  MinWidth="740" MinHeight="520"
                  WindowStartupLocation="CenterScreen"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica"
+                 WindowBackdropType="None"
                  WindowCornerPreference="Round"
                  Background="{DynamicResource LbBgBase}"
                  Foreground="{DynamicResource LbTextPrimary}">
-    <Grid>
+    <Grid Background="{DynamicResource LbBgBase}">
         <Grid.RowDefinitions>
             <RowDefinition Height="32" />
             <RowDefinition Height="*" />

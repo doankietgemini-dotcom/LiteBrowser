@@ -9,12 +9,12 @@
                  WindowStartupLocation="CenterScreen"
                  WindowState="Maximized"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica"
+                 WindowBackdropType="None"
                  WindowCornerPreference="Round"
                  Background="{DynamicResource LbBgBase}"
                  Foreground="{DynamicResource LbTextPrimary}"
                  PreviewKeyDown="MainWindow_PreviewKeyDown">
-    <Grid>
+    <Grid Background="{DynamicResource LbBgBase}">
         <Grid.RowDefinitions>
             <RowDefinition Height="30" />
             <RowDefinition Height="42" />

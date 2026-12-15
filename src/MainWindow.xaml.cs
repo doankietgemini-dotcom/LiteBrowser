@@ -93,6 +93,7 @@ public partial class MainWindow : FluentWindow
 
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+        StateChanged += (_, _) => InvalidateVisual();
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
