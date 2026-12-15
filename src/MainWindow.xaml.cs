@@ -317,7 +317,7 @@ public partial class MainWindow : FluentWindow
         UpdatePasswordKeyBadge();
         UpdateNavigationButtonsState();
         UpdateAdBlockBadge();
-        UpdateVideoSpeedButtonText();
+        UpdateZoomBadgeVisual();
 
         if (tab.WebView == null || !tab.IsWebViewInitialized)
         {
@@ -369,6 +369,11 @@ public partial class MainWindow : FluentWindow
 
             var core = wv.CoreWebView2;
             ApplyWebViewPreferredColorScheme(core);
+
+            wv.ZoomFactorChanged += (_, _) =>
+            {
+                if (tab == _activeTab) UpdateZoomBadgeVisual();
+            };
 
             // Inject lightweight bridge script before every document runs
             await core.AddScriptToExecuteOnDocumentCreatedAsync(ScriptInjectorService.GetBootstrapBridgeScript());
@@ -641,6 +646,25 @@ public partial class MainWindow : FluentWindow
                         if (!string.IsNullOrWhiteSpace(pUrl) && !string.IsNullOrWhiteSpace(pUser) && !string.IsNullOrWhiteSpace(pPass))
                         {
                             PromptToSaveCredential(pUrl, pUser, pPass);
+                        }
+                    }
+                    else if (type == "quickTranslateText" && doc.RootElement.TryGetProperty("text", out var trProp))
+                    {
+                        var txt = trProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(txt))
+                        {
+                            var popup = QuickToolPopupWindow.CreateTranslatePopup(txt!, _storage.Settings.DownloadsDirectory);
+                            popup.Owner = this;
+                            popup.ShowDialog();
+                        }
+                    }
+                    else if (type == "quickSearchText" && doc.RootElement.TryGetProperty("text", out var srProp))
+                    {
+                        var txt = srProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(txt))
+                        {
+                            var searchUrl = UrlHelper.NormalizeInputToUrl(txt!, _storage.Settings.SearchEngine);
+                            CreateAndSelectTab(searchUrl, isIncognito: tab.IsIncognito, spaceId: tab.SpaceId);
                         }
                     }
                 }
@@ -1486,47 +1510,148 @@ public partial class MainWindow : FluentWindow
             : "Đã thoát Chế độ Đọc sạch.");
     }
 
-    private void VideoSpeedBtn_Click(object sender, RoutedEventArgs e)
+    private void UpdateZoomBadgeVisual()
+    {
+        if (_activeTab?.WebView == null || !_activeTab.IsWebViewInitialized)
+        {
+            ZoomBadgeBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+        int pct = (int)Math.Round(_activeTab.WebView.ZoomFactor * 100.0);
+        if (pct == 100)
+        {
+            ZoomBadgeBtn.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ZoomBadgeBtn.Content = $"{pct}%";
+            ZoomBadgeBtn.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ZoomBadgeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeTab?.WebView != null)
+        {
+            _activeTab.WebView.ZoomFactor = 1.0;
+            UpdateZoomBadgeVisual();
+            ShowToast("🔍 Đã đặt lại tỉ lệ phóng to về 100%.");
+        }
+    }
+
+    private void ToolsHubBtn_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
+
+        // 1. Reading & Page Viewing
+        var mReader = new System.Windows.Controls.MenuItem { Header = "📖 Chế độ Đọc sạch bài báo (Reader Mode)" };
+        mReader.Click += (_, _) => ToggleReaderMode_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mReader);
+
+        var curDomain = UrlHelper.ExtractDomain(_activeTab?.Url);
+        bool isDomainDark = !string.IsNullOrEmpty(curDomain) && _scripts.ShouldApplyForceDark(curDomain, _storage.Settings);
+        var mForceDark = new System.Windows.Controls.MenuItem
+        {
+            Header = "🌙 Ép nền tối cho trang web này (Force Dark Web)",
+            IsChecked = isDomainDark
+        };
+        mForceDark.Click += (_, _) => ToggleForceDarkDomain_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mForceDark);
+
+        // 2. Video Speed & PiP Submenu
+        double curSpeed = _activeTab?.VideoSpeed ?? 1.0;
+        var mVideoSpeed = new System.Windows.Controls.MenuItem { Header = $"⚡ Tốc độ Video ({curSpeed:0.##}x) & Video nổi (PiP)" };
         double[] speeds = { 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0 };
         foreach (var sp in speeds)
         {
             var s = sp;
             var item = new System.Windows.Controls.MenuItem
             {
-                Header = Math.Abs(s - 1.0) < 0.01 ? "1.0x (Tốc độ chuẩn)" : $"{s:0.##}x",
-                IsChecked = _activeTab != null && Math.Abs(_activeTab.VideoSpeed - s) < 0.01
+                Header = Math.Abs(s - 1.0) < 0.01 ? "1.0x (Chuẩn)" : $"{s:0.##}x",
+                IsChecked = Math.Abs(curSpeed - s) < 0.01
             };
             item.Click += async (_, _) =>
             {
                 if (_activeTab?.WebView == null) return;
                 _activeTab.VideoSpeed = s;
-                UpdateVideoSpeedButtonText();
                 await _scripts.SetVideoSpeedAsync(_activeTab.WebView, s);
             };
-            menu.Items.Add(item);
+            mVideoSpeed.Items.Add(item);
         }
-
-        menu.Items.Add(new Separator());
+        mVideoSpeed.Items.Add(new Separator());
         var pipItem = new System.Windows.Controls.MenuItem { Header = "🖼 Bật / Tắt Video nổi (Picture-in-Picture)" };
         pipItem.Click += async (_, _) =>
         {
             if (_activeTab?.WebView == null) return;
-            var msg = await _scripts.TogglePictureInPictureAsync(_activeTab.WebView);
-            ShowToast(msg);
+            ShowToast(await _scripts.TogglePictureInPictureAsync(_activeTab.WebView));
         };
-        menu.Items.Add(pipItem);
+        mVideoSpeed.Items.Add(pipItem);
+        menu.Items.Add(mVideoSpeed);
 
-        menu.PlacementTarget = VideoSpeedBtn;
+        var mTranslate = new System.Windows.Controls.MenuItem { Header = "🌐 Dịch nhanh văn bản đang bôi đen" };
+        mTranslate.Click += (_, _) => QuickTranslate_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mTranslate);
+
+        var mCleanUrl = new System.Windows.Controls.MenuItem { Header = "🧹 Copy Link sạch bỏ tracking (Ctrl+Shift+C)" };
+        mCleanUrl.Click += (_, _) => CopyCleanUrl_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mCleanUrl);
+
+        menu.Items.Add(new Separator());
+
+        // 3. Capture, PDF & QR
+        var mVisible = new System.Windows.Controls.MenuItem { Header = "📸 Chụp vùng đang xem → Copy Clipboard (Ctrl+Shift+S)" };
+        mVisible.Click += async (_, _) => await RunScreenshotAsync(fullPage: false);
+        menu.Items.Add(mVisible);
+
+        var mFull = new System.Windows.Controls.MenuItem { Header = "📜 Chụp Toàn trang dài (Full Page PNG)" };
+        mFull.Click += async (_, _) => await RunScreenshotAsync(fullPage: true);
+        menu.Items.Add(mFull);
+
+        var mPdf = new System.Windows.Controls.MenuItem { Header = "📄 Xuất trang web ra file PDF (Khổ A4 đầy đủ)" };
+        mPdf.Click += async (_, _) => await RunExportPdfAsync();
+        menu.Items.Add(mPdf);
+
+        var mQr = new System.Windows.Controls.MenuItem { Header = "📱 Tạo mã QR mở trên điện thoại" };
+        mQr.Click += (_, _) => OpenQrPopup();
+        menu.Items.Add(mQr);
+
+        menu.Items.Add(new Separator());
+
+        // 4. App Theme, Always On Top & Command Palette
+        var mTheme = new System.Windows.Controls.MenuItem { Header = "🎨 Giao diện trình duyệt (Sáng / Tối / Windows)" };
+        var tLight = new System.Windows.Controls.MenuItem { Header = "☀ Nền Sáng (Trắng — Mặc định)", IsChecked = _storage.Settings.ThemeMode == "Light" };
+        tLight.Click += (_, _) => SetAppThemeMode("Light");
+        var tDark = new System.Windows.Controls.MenuItem { Header = "🌙 Nền Tối (Dark Mode)", IsChecked = _storage.Settings.ThemeMode == "Dark" };
+        tDark.Click += (_, _) => SetAppThemeMode("Dark");
+        var tSys = new System.Windows.Controls.MenuItem { Header = "💻 Tự động theo hệ thống Windows", IsChecked = _storage.Settings.ThemeMode == "System" };
+        tSys.Click += (_, _) => SetAppThemeMode("System");
+        mTheme.Items.Add(tLight);
+        mTheme.Items.Add(tDark);
+        mTheme.Items.Add(tSys);
+        menu.Items.Add(mTheme);
+
+        var mTop = new System.Windows.Controls.MenuItem
+        {
+            Header = "📌 Ghim cửa sổ luôn nổi trên cùng (Always On Top)",
+            IsChecked = _storage.Settings.AlwaysOnTop
+        };
+        mTop.Click += (_, _) => ToggleAlwaysOnTop_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mTop);
+
+        var mCmd = new System.Windows.Controls.MenuItem { Header = "⌘ Mở Command Palette tìm nhanh (Ctrl+K)" };
+        mCmd.Click += (_, _) => ShowCommandPalette();
+        menu.Items.Add(mCmd);
+
+        menu.PlacementTarget = ToolsHubBtn;
         menu.IsOpen = true;
     }
 
-    private void UpdateVideoSpeedButtonText()
+    private void VideoSpeedBtn_Click(object sender, RoutedEventArgs e)
     {
-        double sp = _activeTab?.VideoSpeed ?? 1.0;
-        VideoSpeedBtn.Content = $"⚡{sp:0.##}x";
+        ToolsHubBtn_Click(sender, e);
     }
+
+    private void UpdateVideoSpeedButtonText() { }
 
     private async void QuickTranslate_Click(object sender, RoutedEventArgs e)
     {
@@ -1536,31 +1661,7 @@ public partial class MainWindow : FluentWindow
         popup.ShowDialog();
     }
 
-    private void CaptureToolsBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var menu = new ContextMenu();
-
-        var mVisible = new System.Windows.Controls.MenuItem { Header = "📸 Chụp vùng đang xem → Copy Clipboard & Lưu PNG (Ctrl+Shift+S)" };
-        mVisible.Click += async (_, _) => await RunScreenshotAsync(fullPage: false);
-
-        var mFull = new System.Windows.Controls.MenuItem { Header = "📜 Chụp Toàn trang dài (Full Page PNG)" };
-        mFull.Click += async (_, _) => await RunScreenshotAsync(fullPage: true);
-
-        var mPdf = new System.Windows.Controls.MenuItem { Header = "📄 Xuất trang web hiện tại ra file PDF (Khổ A4 đầy đủ)" };
-        mPdf.Click += async (_, _) => await RunExportPdfAsync();
-
-        var mQr = new System.Windows.Controls.MenuItem { Header = "📱 Tạo mã QR trang hiện tại (Quét bằng điện thoại)" };
-        mQr.Click += (_, _) => OpenQrPopup();
-
-        menu.Items.Add(mVisible);
-        menu.Items.Add(mFull);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(mPdf);
-        menu.Items.Add(mQr);
-
-        menu.PlacementTarget = CaptureToolsBtn;
-        menu.IsOpen = true;
-    }
+    private void CaptureToolsBtn_Click(object sender, RoutedEventArgs e) => ToolsHubBtn_Click(sender, e);
 
     private async Task RunScreenshotAsync(bool fullPage)
     {
@@ -1635,9 +1736,6 @@ public partial class MainWindow : FluentWindow
     {
         Topmost = onTop;
         TopPinIndicator.Visibility = onTop ? Visibility.Visible : Visibility.Collapsed;
-        AlwaysOnTopBtn.Foreground = onTop
-            ? new SolidColorBrush(Color.FromRgb(2, 132, 199))
-            : (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
     }
 
     // =========================================================================
@@ -2031,24 +2129,7 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private void AppThemeQuickBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var menu = new ContextMenu();
-        var mLight = new System.Windows.Controls.MenuItem { Header = "☀ Nền Sáng (Trắng — Mặc định)", IsChecked = _storage.Settings.ThemeMode == "Light" };
-        mLight.Click += (_, _) => SetAppThemeMode("Light");
-
-        var mDark = new System.Windows.Controls.MenuItem { Header = "🌙 Nền Tối (Dark Mode)", IsChecked = _storage.Settings.ThemeMode == "Dark" };
-        mDark.Click += (_, _) => SetAppThemeMode("Dark");
-
-        var mSys = new System.Windows.Controls.MenuItem { Header = "💻 Tự động theo hệ thống Windows", IsChecked = _storage.Settings.ThemeMode == "System" };
-        mSys.Click += (_, _) => SetAppThemeMode("System");
-
-        menu.Items.Add(mLight);
-        menu.Items.Add(mDark);
-        menu.Items.Add(mSys);
-        menu.PlacementTarget = AppThemeQuickBtn;
-        menu.IsOpen = true;
-    }
+    private void AppThemeQuickBtn_Click(object sender, RoutedEventArgs e) => ToolsHubBtn_Click(sender, e);
 
     private void SetAppThemeMode(string mode)
     {
@@ -2066,15 +2147,7 @@ public partial class MainWindow : FluentWindow
         ShowToast(label);
     }
 
-    private void UpdateThemeQuickButtonVisual(string mode)
-    {
-        AppThemeQuickBtn.Content = mode switch
-        {
-            "Dark" => "🌙",
-            "System" => "💻",
-            _ => "☀"
-        };
-    }
+    private void UpdateThemeQuickButtonVisual(string mode) { }
 
     private void OnAppThemeChanged(bool isDark)
     {
@@ -2620,6 +2693,11 @@ public partial class MainWindow : FluentWindow
             case Key.Tab:
                 e.Handled = true;
                 CycleTab(+1);
+                break;
+            case Key.D0:
+            case Key.NumPad0:
+                e.Handled = true;
+                ZoomBadgeBtn_Click(this, new RoutedEventArgs());
                 break;
             case Key.D1: case Key.D2: case Key.D3: case Key.D4: case Key.D5:
             case Key.D6: case Key.D7: case Key.D8: case Key.D9:

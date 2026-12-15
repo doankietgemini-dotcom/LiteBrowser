@@ -171,6 +171,92 @@ public class ScriptInjectorService
             }
         }
     }, true);
+
+    // 4. Floating Selection Mini-Toolbar (Highlight text => Translate / Search / Copy right at cursor!)
+    let selHost = null;
+    const hideSelBar = () => {
+        if (selHost) { selHost.remove(); selHost = null; }
+    };
+
+    const showSelBar = (text, rect) => {
+        hideSelBar();
+        if (!text || text.length < 2 || text.length > 1500) return;
+
+        selHost = document.createElement('div');
+        selHost.id = '__lb_sel_host';
+        const top = Math.max(8, rect.top - 42);
+        const left = Math.min(Math.max(8, rect.left + rect.width / 2 - 110), Math.max(8, window.innerWidth - 236));
+        selHost.style.cssText = `position:fixed!important;top:${top}px!important;left:${left}px!important;z-index:2147483645!important;pointer-events:auto!important;`;
+
+        const shadow = selHost.attachShadow({ mode: 'open' });
+        shadow.innerHTML = `
+            <style>
+                .bar {
+                    display:flex; align-items:center; gap:3px; padding:4px 5px;
+                    background:rgba(15, 23, 42, 0.94); border:1px solid rgba(99, 102, 241, 0.55);
+                    border-radius:9px; box-shadow:0 8px 24px rgba(0,0,0,0.32);
+                    font-family:'Segoe UI',system-ui,sans-serif; backdrop-filter:blur(10px);
+                }
+                button {
+                    background:transparent; color:#F8FAFC; border:none; border-radius:6px;
+                    padding:4px 8px; font-size:12px; font-weight:600; cursor:pointer;
+                    display:flex; align-items:center; gap:4px; white-space:nowrap;
+                }
+                button:hover { background:rgba(99, 102, 241, 0.35); }
+                .sep { width:1px; height:14px; background:rgba(255,255,255,0.16); }
+            </style>
+            <div class=""bar"">
+                <button id=""btn-tr"">🌐 Dịch</button>
+                <div class=""sep""></div>
+                <button id=""btn-sr"">🔍 Tìm</button>
+                <div class=""sep""></div>
+                <button id=""btn-cp"">📋 Copy</button>
+            </div>
+        `;
+
+        shadow.getElementById('btn-tr').addEventListener('mousedown', (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            hideSelBar();
+            window.chrome?.webview?.postMessage(JSON.stringify({ type: 'quickTranslateText', text }));
+        });
+        shadow.getElementById('btn-sr').addEventListener('mousedown', (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            hideSelBar();
+            window.chrome?.webview?.postMessage(JSON.stringify({ type: 'quickSearchText', text }));
+        });
+        shadow.getElementById('btn-cp').addEventListener('mousedown', (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            try { navigator.clipboard.writeText(text); } catch { try { document.execCommand('copy'); } catch {} }
+            hideSelBar();
+        });
+
+        document.documentElement.appendChild(selHost);
+    };
+
+    document.addEventListener('mouseup', (e) => {
+        if (selHost && e.target === selHost) return;
+        const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) {
+            hideSelBar();
+            return;
+        }
+        setTimeout(() => {
+            try {
+                const sel = window.getSelection();
+                const txt = sel ? sel.toString().trim() : '';
+                if (!txt || txt.length < 2 || sel.rangeCount === 0) { hideSelBar(); return; }
+                const rect = sel.getRangeAt(0).getBoundingClientRect();
+                if (rect.width < 4 && rect.height < 4) { hideSelBar(); return; }
+                showSelBar(txt, rect);
+            } catch { hideSelBar(); }
+        }, 40);
+    }, true);
+
+    document.addEventListener('mousedown', (e) => {
+        if (selHost && e.target !== selHost) hideSelBar();
+    }, true);
+    document.addEventListener('scroll', hideSelBar, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSelBar(); }, true);
 })();";
 
     public async Task ApplyPageEnhancementsAsync(
@@ -1037,12 +1123,12 @@ public class ScriptInjectorService
     </form>
     <div class='tiles'>{tilesSb}</div>
     <div class='shortcuts'>
-        <span class='chip'><b>Ctrl+K</b> Command Palette</span>
-        <span class='chip'><b>Ctrl+B</b> Thu gọn Tab dọc</span>
-        <span class='chip'><b>Shift+Click</b> Xem nhanh Link (Peek)</span>
-        <span class='chip'><b>Ctrl+Shift+S</b> Chụp màn hình</span>
-        <span class='chip'><b>Ctrl+Shift+M</b> Ghi chú nhanh</span>
-        <span class='chip'><b>Alt+Shift+X</b> Boss Key ẩn nhanh</span>
+        <span class='chip'><b>🛡 Chặn quảng cáo</b> bật sẵn</span>
+        <span class='chip'><b>🌐 Bôi đen chữ</b> để Dịch nhanh</span>
+        <span class='chip'><b>🎬 Video</b> tải YouTube/TikTok</span>
+        <span class='chip'><b>✨ Công cụ</b> &amp; <b>Ctrl+K</b> mọi lệnh</span>
+        <span class='chip'><b>Shift+Click</b> Xem nhanh link</span>
+        <span class='chip'><b>Alt+Shift+X</b> Boss Key</span>
     </div>
 <script>
     function tick() {{

@@ -95,11 +95,13 @@
                                  GotKeyboardFocus="UrlTextBox_GotKeyboardFocus"
                                  PreviewMouseLeftButtonDown="UrlTextBox_PreviewMouseLeftButtonDown" />
 
-                        <!-- Inside-Right OmniBar Actions -->
+                        <!-- Inside-Right OmniBar Actions (Clean & Minimal) -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="🧹" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
-                                    Click="CopyCleanUrl_Click"
-                                    ToolTip="Copy Link sạch đã cắt fbclid, utm_*, si (Ctrl+Shift+C)" />
+                            <Button x:Name="ZoomBadgeBtn" Content="100%" Style="{StaticResource IconToolBtn}" Height="24" Padding="6,1"
+                                    FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LbAccentText}"
+                                    Visibility="Collapsed"
+                                    Click="ZoomBadgeBtn_Click"
+                                    ToolTip="Tỉ lệ phóng to trang — Bấm để đặt lại 100% (Ctrl+0)" />
                             <Button x:Name="PasswordKeyBtn" Content="🔑" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
                                     FontSize="12.5" FontWeight="SemiBold"
                                     Click="PasswordKeyBtn_Click"
@@ -116,7 +118,7 @@
                     </Grid>
                 </Border>
 
-                <!-- Right Feature Utility Strip -->
+                <!-- Right Feature Utility Strip (Streamlined 5-Control Arc/Safari Layout) -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="🎬 Video" Style="{StaticResource IconToolBtn}" Foreground="#0284C7" FontWeight="SemiBold"
                             Click="OpenVideoDownloader_Click"
@@ -124,33 +126,12 @@
                     <Button x:Name="SplitViewBtn" Content="◫" Style="{StaticResource IconToolBtn}"
                             Click="ToggleSplitView_Click"
                             ToolTip="Bật / Tắt Split View (Chia đôi màn hình 2 tab song song)" />
-                    <Button x:Name="AppThemeQuickBtn" Content="☀" Style="{StaticResource IconToolBtn}"
-                            Click="AppThemeQuickBtn_Click"
-                            ToolTip="Đổi giao diện trình duyệt: Sáng (Trắng) / Tối / Theo Windows" />
-                    <Button x:Name="ForceDarkBtn" Content="🌙" Style="{StaticResource IconToolBtn}"
-                            Click="ToggleForceDarkDomain_Click"
-                            ToolTip="Ép nền tối (Force Dark Web) cho trang web hiện tại" />
-                    <Button x:Name="ReaderModeBtn" Content="📖" Style="{StaticResource IconToolBtn}"
-                            Click="ToggleReaderMode_Click"
-                            ToolTip="Chế độ Đọc sạch bài báo (Mozilla Readability)" />
-                    <Button x:Name="VideoSpeedBtn" Content="⚡1x" Style="{StaticResource IconToolBtn}" FontSize="11.5" FontWeight="SemiBold"
-                            Click="VideoSpeedBtn_Click"
-                            ToolTip="Chỉnh tốc độ Video (0.5x - 4x) &amp; Video nổi (PiP)" />
-                    <Button Content="🌐" Style="{StaticResource IconToolBtn}"
-                            Click="QuickTranslate_Click"
-                            ToolTip="Dịch nhanh văn bản đang bôi đen trên trang" />
-                    <Button x:Name="CaptureToolsBtn" Content="📸" Style="{StaticResource IconToolBtn}"
-                            Click="CaptureToolsBtn_Click"
-                            ToolTip="Chụp ảnh trang (Ctrl+Shift+S), Chụp Full Page, Xuất PDF, Tạo mã QR" />
-                    <Button x:Name="AlwaysOnTopBtn" Content="📌" Style="{StaticResource IconToolBtn}"
-                            Click="ToggleAlwaysOnTop_Click"
-                            ToolTip="Ghim cửa sổ trình duyệt luôn nổi trên cùng (Always On Top)" />
                     <Button x:Name="DownloadsTopBtn" Content="⬇" Style="{StaticResource IconToolBtn}"
                             Click="ToggleDownloadsDrawer_Click"
                             ToolTip="Quản lý Tải xuống (Ctrl+J)" />
-                    <Button Content="⌘" Style="{StaticResource IconToolBtn}" Foreground="{DynamicResource LbAccentText}" FontWeight="Bold"
-                            Click="OpenCommandPalette_Click"
-                            ToolTip="Command Palette - Tìm tab &amp; chạy lệnh nhanh (Ctrl+K)" />
+                    <Button x:Name="ToolsHubBtn" Content="✨ Công cụ" Style="{StaticResource IconToolBtn}" FontSize="12" FontWeight="SemiBold"
+                            Click="ToolsHubBtn_Click"
+                            ToolTip="Đọc sạch, Force Dark Web, Tốc độ Video/PiP, Dịch, Chụp ảnh, PDF, Mã QR, Giao diện &amp; Command Palette (Ctrl+K)" />
                     <!-- Chrome-style Circular Profile Switcher Pill -->
                     <Button x:Name="ProfileMenuBtn"
                             Style="{StaticResource IconToolBtn}"
