@@ -593,7 +593,8 @@ public partial class MainWindow : FluentWindow
                     _storage.Settings,
                     _storage.UserScripts,
                     tab.VideoSpeed,
-                    isBg);
+                    isBg,
+                    tab.VolumeBoostPercent);
 
                 if (tab == _activeTab) UpdatePasswordKeyBadge();
 
@@ -1234,6 +1235,29 @@ public partial class MainWindow : FluentWindow
             ToggleTabMute(tab);
     }
 
+    private async void TabCtxVolumeBoost_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab, CommandParameter: string pctStr } &&
+            int.TryParse(pctStr, out int pct))
+        {
+            await ApplyVolumeBoostToTabAsync(tab, pct);
+        }
+    }
+
+    private async Task ApplyVolumeBoostToTabAsync(BrowserTabItem? tab, int percent)
+    {
+        if (tab?.WebView == null || !tab.IsWebViewInitialized)
+        {
+            ShowToast("Tab hiện tại chưa tải nội dung media.");
+            return;
+        }
+        tab.VolumeBoostPercent = percent;
+        await _scripts.SetVolumeBoostAsync(tab.WebView, percent, showToast: true);
+        ShowToast(percent == 100
+            ? "🔊 Đã đặt lại âm lượng Web về 100% (Chuẩn)."
+            : $"🔊 Đã tăng âm lượng tab \"{tab.Title}\" lên {percent}% (kèm chống rè)!");
+    }
+
     private async void TabCtxFreezeNow_Click(object sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem tab })
@@ -1613,6 +1637,28 @@ public partial class MainWindow : FluentWindow
         mVideoSpeed.Items.Add(pipItem);
         menu.Items.Add(mVideoSpeed);
 
+        // 2b. Volume Booster Submenu (50% - 300%)
+        int curVol = _activeTab?.VolumeBoostPercent ?? 100;
+        var mVolBoost = new System.Windows.Controls.MenuItem { Header = $"🔊 Tăng âm lượng Web ({curVol}%)" };
+        int[] volLevels = { 50, 100, 125, 150, 200, 250, 300 };
+        foreach (var lv in volLevels)
+        {
+            var level = lv;
+            var vItem = new System.Windows.Controls.MenuItem
+            {
+                Header = level switch
+                {
+                    100 => "100% (Chuẩn mặc định)",
+                    300 => "300% (Tối đa — kèm chống rè)",
+                    _ => $"{level}%"
+                },
+                IsChecked = curVol == level
+            };
+            vItem.Click += async (_, _) => await ApplyVolumeBoostToTabAsync(_activeTab, level);
+            mVolBoost.Items.Add(vItem);
+        }
+        menu.Items.Add(mVolBoost);
+
         var mTranslate = new System.Windows.Controls.MenuItem { Header = "🌐 Dịch nhanh văn bản đang bôi đen" };
         mTranslate.Click += (_, _) => QuickTranslate_Click(this, new RoutedEventArgs());
         menu.Items.Add(mTranslate);
@@ -1799,6 +1845,9 @@ public partial class MainWindow : FluentWindow
             new PaletteEntry { Icon = "🧹", Title = "Xả sạch 100% RAM tất cả tab nền (Unload 0 MB)", Subtitle = "Đưa toàn bộ tab nền về 0 MB RAM ngay lập tức", Category = "Tối ưu RAM", Execute = () => { foreach (var tb in _allTabs.Where(x => x != _activeTab && x != _splitTab).ToList()) UnloadTabRam(tb); ShowToast("🧹 Đã xả sạch 100% RAM mọi tab nền!"); } },
             new PaletteEntry { Icon = "🔒", Title = "Mở Tab Ẩn danh mới (InPrivate)", Subtitle = "Tách riêng cookie, không lưu lịch sử (Ctrl+Shift+N)", Category = "Bảo mật", Execute = () => NewIncognitoTab_Click(this, new RoutedEventArgs()) },
             new PaletteEntry { Icon = "🎬", Title = "Tải Video & MP3 từ trang hiện tại", Subtitle = "Hỗ trợ YouTube, TikTok, Facebook, Reels, Web", Category = "Media", Execute = () => OpenVideoDownloader_Click(this, new RoutedEventArgs()) },
+            new PaletteEntry { Icon = "🔊", Title = "Tăng âm lượng Web lên 200% (Volume Booster)", Subtitle = "Khuếch đại âm lượng video/phim bị nhỏ kèm chống rè", Category = "Media", Execute = async () => await ApplyVolumeBoostToTabAsync(_activeTab, 200) },
+            new PaletteEntry { Icon = "📢", Title = "Tăng âm lượng Web tối đa 300% (Volume Booster)", Subtitle = "Khuếch đại âm lượng cực đại cho video rất nhỏ tiếng", Category = "Media", Execute = async () => await ApplyVolumeBoostToTabAsync(_activeTab, 300) },
+            new PaletteEntry { Icon = "🔉", Title = "Đặt lại âm lượng Web về 100% (Chuẩn)", Subtitle = "Tắt khuếch đại âm lượng cho tab hiện tại", Category = "Media", Execute = async () => await ApplyVolumeBoostToTabAsync(_activeTab, 100) },
             new PaletteEntry { Icon = "◫", Title = "Bật / Tắt Split View (Chia đôi 2 tab)", Subtitle = "Xem song song 2 trang web trong cùng cửa sổ", Category = "Đa nhiệm", Execute = () => ToggleSplitView_Click(this, new RoutedEventArgs()) },
             new PaletteEntry { Icon = "🌙", Title = "Bật / Tắt Force Dark Web cho trang này", Subtitle = "Ép nền tối dịu mắt và tự nhớ theo tên miền", Category = "Giao diện", Execute = () => ToggleForceDarkDomain_Click(this, new RoutedEventArgs()) },
             new PaletteEntry { Icon = "📖", Title = "Bật / Tắt Reader Mode (Đọc sạch bài báo)", Subtitle = "Mozilla Readability lọc sạch quảng cáo và rác", Category = "Đọc", Execute = () => ToggleReaderMode_Click(this, new RoutedEventArgs()) },

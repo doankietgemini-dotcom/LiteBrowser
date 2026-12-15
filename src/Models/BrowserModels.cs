@@ -154,6 +154,7 @@ public class BrowserTabItem : INotifyPropertyChanged
     private TabSleepState _sleepState = TabSleepState.Unloaded;
     private int _blockedAdsCount;
     private double _videoSpeed = 1.0;
+    private int _volumeBoostPercent = 100;
     private ImageSource? _favicon;
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -298,6 +299,12 @@ public class BrowserTabItem : INotifyPropertyChanged
     {
         get => _videoSpeed;
         set { if (Math.Abs(_videoSpeed - value) > 0.01) { _videoSpeed = value; OnPropertyChanged(); } }
+    }
+
+    public int VolumeBoostPercent
+    {
+        get => _volumeBoostPercent;
+        set { if (_volumeBoostPercent != value) { _volumeBoostPercent = value; OnPropertyChanged(); } }
     }
 
     [JsonIgnore]

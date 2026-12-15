@@ -326,6 +326,13 @@
                                             <MenuItem Header="📌 Đưa lên ô Yêu thích (Favorite)" Tag="{Binding}" Click="TabCtxPinFavorite_Click" />
                                             <MenuItem Header="◫ Mở song song bên phải (Split View)" Tag="{Binding}" Click="TabCtxOpenSplit_Click" />
                                             <MenuItem Header="🔇 Tắt / Bật âm thanh tab" Tag="{Binding}" Click="TabCtxToggleMute_Click" />
+                                            <MenuItem Header="🔊 Tăng âm lượng tab (Volume Booster)">
+                                                <MenuItem Header="100% (Chuẩn)" Tag="{Binding}" CommandParameter="100" Click="TabCtxVolumeBoost_Click" />
+                                                <MenuItem Header="150% (+50%)" Tag="{Binding}" CommandParameter="150" Click="TabCtxVolumeBoost_Click" />
+                                                <MenuItem Header="200% (Gấp đôi)" Tag="{Binding}" CommandParameter="200" Click="TabCtxVolumeBoost_Click" />
+                                                <MenuItem Header="250%" Tag="{Binding}" CommandParameter="250" Click="TabCtxVolumeBoost_Click" />
+                                                <MenuItem Header="300% (Tối đa)" Tag="{Binding}" CommandParameter="300" Click="TabCtxVolumeBoost_Click" />
+                                            </MenuItem>
                                             <Separator />
                                             <MenuItem Header="❄ Đóng băng nhẹ ngay (TrySuspend)" Tag="{Binding}" Click="TabCtxFreezeNow_Click" />
                                             <MenuItem Header="🧹 Xả sạch 100% RAM tab này (Unload 0 MB)" Tag="{Binding}" Click="TabCtxUnloadRam_Click" />

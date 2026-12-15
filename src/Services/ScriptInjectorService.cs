@@ -264,7 +264,8 @@ public class ScriptInjectorService
         AppSettings settings,
         IReadOnlyList<UserScriptRule> userScripts,
         double tabVideoSpeed,
-        bool isBackgroundTab)
+        bool isBackgroundTab,
+        int tabVolumeBoostPercent = 100)
     {
         if (webView.CoreWebView2 == null) return;
         var url = webView.Source?.AbsoluteUri ?? webView.CoreWebView2.Source ?? "";
@@ -289,10 +290,14 @@ public class ScriptInjectorService
             try { await webView.CoreWebView2.ExecuteScriptAsync(pauseBgMedia); } catch { }
         }
 
-        // 4. Re-apply custom video speed if != 1.0
+        // 4. Re-apply custom video speed & volume boost if customized
         if (Math.Abs(tabVideoSpeed - 1.0) > 0.01)
         {
             await SetVideoSpeedAsync(webView, tabVideoSpeed, showToast: false);
+        }
+        if (tabVolumeBoostPercent != 100)
+        {
+            await SetVolumeBoostAsync(webView, tabVolumeBoostPercent, showToast: false);
         }
 
         // 5. Custom User CSS / JS rules matching domain
@@ -548,6 +553,108 @@ public class ScriptInjectorService
     return vids.length;
 }})();";
         try { await webView.CoreWebView2.ExecuteScriptAsync(js); } catch { }
+    }
+
+    /// <summary>
+    /// Boosts or lowers web audio/video volume (50% - 300%) using Web Audio API GainNode + DynamicsCompressor soft-limiter
+    /// to amplify quiet media clearly without harsh digital clipping.
+    /// </summary>
+    public async Task<int> SetVolumeBoostAsync(WebView2 webView, int percent, bool showToast = true)
+    {
+        if (webView.CoreWebView2 == null) return 0;
+        percent = Math.Clamp(percent, 50, 300);
+        string gainStr = (percent / 100.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+        string toastJs = showToast
+            ? $@"
+    const oldT = document.getElementById('__lb_vol_toast');
+    if (oldT) oldT.remove();
+    const t = document.createElement('div');
+    t.id = '__lb_vol_toast';
+    t.textContent = '🔊 Âm lượng Web: {percent}%';
+    t.style.cssText = 'position:fixed;top:24px;right:24px;z-index:2147483647;background:rgba(15,23,42,0.92);color:#34D399;border:1px solid rgba(52,211,153,0.45);padding:8px 14px;border-radius:8px;font:600 13px Segoe UI,sans-serif;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,0.35);';
+    document.body?.appendChild(t);
+    setTimeout(() => t.remove(), 1600);"
+            : "";
+
+        string js = $@"
+(() => {{
+    const targetGain = {gainStr};
+    window.__lbVolumeGain = targetGain;
+
+    // If resetting to 100% and Web Audio graph wasn't created yet, leave native audio untouched
+    if (Math.abs(targetGain - 1.0) < 0.01 && !window.__lbAudioCtx) {{
+        {toastJs}
+        return document.querySelectorAll('video, audio').length;
+    }}
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return 0;
+
+    if (!window.__lbAudioCtx) {{
+        const ctx = new AudioCtx();
+        const gainNode = ctx.createGain();
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -3;
+        limiter.knee.value = 12;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.15;
+
+        gainNode.connect(limiter);
+        limiter.connect(ctx.destination);
+
+        window.__lbAudioCtx = ctx;
+        window.__lbGainNode = gainNode;
+    }}
+
+    const ctx = window.__lbAudioCtx;
+    const gainNode = window.__lbGainNode;
+    if (ctx.state === 'suspended') {{
+        try {{ ctx.resume(); }} catch {{}}
+    }}
+    gainNode.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.02);
+
+    const hookMedia = () => {{
+        let count = 0;
+        document.querySelectorAll('video, audio').forEach(el => {{
+            count++;
+            if (el.__lbBoostHooked) return;
+            try {{
+                const src = ctx.createMediaElementSource(el);
+                src.connect(gainNode);
+                el.__lbBoostHooked = true;
+            }} catch {{}}
+        }});
+        return count;
+    }};
+
+    const hooked = hookMedia();
+
+    if (!window.__lbVolObserver) {{
+        window.__lbVolObserver = new MutationObserver(() => {{
+            if (window.__lbVolumeGain && Math.abs(window.__lbVolumeGain - 1.0) > 0.01) {{
+                hookMedia();
+            }}
+        }});
+        if (document.documentElement) {{
+            window.__lbVolObserver.observe(document.documentElement, {{ childList: true, subtree: true }});
+        }}
+    }}
+
+    {toastJs}
+    return hooked;
+}})();";
+
+        try
+        {
+            var raw = await webView.CoreWebView2.ExecuteScriptAsync(js);
+            return int.TryParse(raw, out int n) ? n : 0;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     public async Task<string> TogglePictureInPictureAsync(WebView2 webView)
