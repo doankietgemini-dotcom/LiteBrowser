@@ -30,6 +30,7 @@ public static class PortablePaths
     public static string HistoryFile => Path.Combine(ActiveProfileDir, "history.json");
     public static string UserScriptsFile => Path.Combine(ActiveProfileDir, "userscripts.json");
     public static string NotesFile => Path.Combine(ActiveProfileDir, "notes.md");
+    public static string PasswordsFile => Path.Combine(ActiveProfileDir, "passwords.dat");
 
     static PortablePaths()
     {

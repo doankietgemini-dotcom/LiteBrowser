@@ -25,6 +25,7 @@ public partial class MainWindow : FluentWindow
 {
     private readonly StorageService _storage = new();
     private readonly ProfileManagerService _profileManager = new();
+    private readonly PasswordVaultService _passwordVault = new();
     private readonly AdBlockService _adBlock = new();
     private readonly WebViewEnvironmentService _webEnv = new();
     private readonly ScriptInjectorService _scripts = new();
@@ -51,6 +52,8 @@ public partial class MainWindow : FluentWindow
     private bool _isSuppressingSettingEvents;
     private bool _isBossHidden;
     private bool _isPinLocked;
+    private bool _vaultPinUnlockedThisSession;
+    private (string Url, string Domain, string Username, string Password)? _pendingSaveCredential;
     private readonly Dictionary<string, bool> _preLockMuteStates = new();
 
     private WebView2? _sidePanelWebView;
@@ -102,6 +105,7 @@ public partial class MainWindow : FluentWindow
         UpdateProfilePillVisual();
 
         _storage.LoadAll();
+        _passwordVault.Load();
         _adBlock.Initialize();
 
         _trayHelper = new TrayIconHelper(
@@ -310,6 +314,7 @@ public partial class MainWindow : FluentWindow
 
         UrlTextBox.Text = (tab.Url == "about:blank" || tab.Url == "lite://newtab") ? "" : tab.Url;
         UpdateBookmarkStarVisual();
+        UpdatePasswordKeyBadge();
         UpdateNavigationButtonsState();
         UpdateAdBlockBadge();
         UpdateVideoSpeedButtonText();
@@ -506,7 +511,10 @@ public partial class MainWindow : FluentWindow
                             SplitUrlBox.Text = src;
                     }
                     if (tab == _activeTab)
+                    {
                         UpdateBookmarkStarVisual();
+                        UpdatePasswordKeyBadge();
+                    }
                 }
                 UpdateNavigationButtonsState();
             };
@@ -573,6 +581,22 @@ public partial class MainWindow : FluentWindow
                     _storage.UserScripts,
                     tab.VideoSpeed,
                     isBg);
+
+                if (tab == _activeTab) UpdatePasswordKeyBadge();
+
+                // Smart Autofill when exactly 1 saved credential matches and fields are empty (non-incognito/non-guest)
+                if (!tab.IsIncognito && !_isGuestMode && !isBg)
+                {
+                    var matches = _passwordVault.GetMatchesForUrl(tab.Url);
+                    if (matches.Count == 1)
+                    {
+                        bool filled = await _scripts.AutofillCredentialAsync(wv, matches[0].Username, matches[0].Password, onlyIfEmpty: true);
+                        if (filled)
+                        {
+                            ShowToast($"🔑 Đã tự điền tài khoản \"{matches[0].Username}\" cho {matches[0].Domain}");
+                        }
+                    }
+                }
             };
 
             // Bridge messages from page JS (Shift+Click Peek & YouTube SponsorBlock/Dislike)
@@ -607,6 +631,16 @@ public partial class MainWindow : FluentWindow
                         if (!string.IsNullOrWhiteSpace(query))
                         {
                             NavigateTab(tab, query!);
+                        }
+                    }
+                    else if (type == "savePasswordPrompt" && !tab.IsIncognito && !_isGuestMode)
+                    {
+                        var pUrl = doc.RootElement.TryGetProperty("url", out var pu) ? (pu.GetString() ?? "") : "";
+                        var pUser = doc.RootElement.TryGetProperty("username", out var pus) ? (pus.GetString() ?? "") : "";
+                        var pPass = doc.RootElement.TryGetProperty("password", out var pp) ? (pp.GetString() ?? "") : "";
+                        if (!string.IsNullOrWhiteSpace(pUrl) && !string.IsNullOrWhiteSpace(pUser) && !string.IsNullOrWhiteSpace(pPass))
+                        {
+                            PromptToSaveCredential(pUrl, pUser, pPass);
                         }
                     }
                 }
@@ -1658,6 +1692,7 @@ public partial class MainWindow : FluentWindow
             new PaletteEntry { Icon = "📌", Title = "Bật / Tắt Ghim cửa sổ nổi (Always On Top)", Subtitle = "Giữ trình duyệt luôn nổi trên các ứng dụng khác", Category = "Cửa sổ", Execute = () => ToggleAlwaysOnTop_Click(this, new RoutedEventArgs()) },
             new PaletteEntry { Icon = "🕵️", Title = "Boss Key: Ẩn nhanh xuống khay hệ thống", Subtitle = "Tắt tiếng & ẩn cửa sổ tức thì (Phím toàn cục Alt+Shift+X)", Category = "Bảo mật", Execute = ToggleBossKeyTray },
             new PaletteEntry { Icon = "🔐", Title = "Khóa màn hình trình duyệt bằng mã PIN", Subtitle = "Che toàn bộ tab & tắt tiếng cho tới khi nhập đúng PIN", Category = "Bảo mật", Execute = LockBrowserWithPin },
+            new PaletteEntry { Icon = "🔑", Title = "Mở Kho Mật khẩu (Xem / Thêm / Nhập CSV Chrome)", Subtitle = "Quản lý tài khoản & mật khẩu mã hóa chuẩn Windows DPAPI", Category = "Bảo mật", Execute = () => OpenRightDrawer("passwords") },
             new PaletteEntry { Icon = "👥", Title = "Mở màn hình Chọn tài khoản (Ai đang dùng LiteBrowser?)", Subtitle = "Chuyển đổi, thêm hoặc chỉnh sửa hồ sơ riêng biệt giống Chrome", Category = "Hồ sơ", Execute = OpenProfilePickerWindow },
             new PaletteEntry { Icon = "👤", Title = "Mở cửa sổ Chế độ Khách (Guest mode)", Subtitle = "Phiên duyệt tạm thời, đóng là xóa sạch 100% dữ liệu", Category = "Hồ sơ", Execute = () => SpawnProfileProcess("--guest") },
             new PaletteEntry { Icon = "🔄", Title = "Kiểm tra cập nhật LiteBrowser (Auto-Update)", Subtitle = "Tự động kiểm tra và cài đè bản mới nhất từ GitHub Releases", Category = "Hệ thống", Execute = async () => await RunUpdateCheckAsync(silentIfNoUpdate: false) },
@@ -1712,6 +1747,7 @@ public partial class MainWindow : FluentWindow
         DrawerLibraryPanel.Visibility = mode == "library" ? Visibility.Visible : Visibility.Collapsed;
         DrawerSideWebPanel.Visibility = mode == "sideweb" ? Visibility.Visible : Visibility.Collapsed;
         DrawerSettingsPanel.Visibility = mode == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        DrawerPasswordsPanel.Visibility = mode == "passwords" ? Visibility.Visible : Visibility.Collapsed;
 
         DrawerTitleText.Text = mode switch
         {
@@ -1720,12 +1756,17 @@ public partial class MainWindow : FluentWindow
             "library" => "📚 Dấu trang & Lịch sử",
             "sideweb" => "🧩 Bảng Web phụ (On-Demand)",
             "settings" => "⚙ Cài đặt & Tối ưu cá nhân",
+            "passwords" => "🔑 Kho Mật khẩu (Mã hóa DPAPI)",
             _ => "Tiện ích"
         };
 
         if (mode == "library")
         {
             RefreshLibraryList();
+        }
+        else if (mode == "passwords")
+        {
+            RefreshPasswordsList();
         }
         else if (mode == "settings")
         {
@@ -2790,6 +2831,284 @@ public partial class MainWindow : FluentWindow
             }
         }
         catch { }
+    }
+
+    // =========================================================================
+    // ENCRYPTED PASSWORD VAULT (DPAPI), AUTO-CAPTURE, AUTOFILL & CHROME CSV
+    // =========================================================================
+
+    private void PromptToSaveCredential(string url, string username, string password)
+    {
+        if (_isGuestMode) return;
+        if (_passwordVault.HasExactMatch(url, username, password)) return;
+
+        var domain = PasswordVaultService.NormalizeDomain(url);
+        if (string.IsNullOrEmpty(domain)) return;
+
+        _pendingSaveCredential = (url, domain, username, password);
+        SavePasswordPromptText.Text = $"Lưu mật khẩu cho \"{domain}\" — Tài khoản: {username}?";
+        SavePasswordBar.Visibility = Visibility.Visible;
+    }
+
+    private void ConfirmSavePassword_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingSaveCredential is { } p)
+        {
+            var (_, updated) = _passwordVault.Upsert(p.Url, p.Username, p.Password);
+            _pendingSaveCredential = null;
+            SavePasswordBar.Visibility = Visibility.Collapsed;
+            UpdatePasswordKeyBadge();
+            RefreshPasswordsList();
+            ShowToast(updated
+                ? $"🔑 Đã cập nhật mật khẩu mã hóa cho {p.Domain}!"
+                : $"🔑 Đã lưu mật khẩu mã hóa (DPAPI) cho {p.Domain}!");
+        }
+    }
+
+    private void DismissSavePassword_Click(object sender, RoutedEventArgs e)
+    {
+        _pendingSaveCredential = null;
+        SavePasswordBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdatePasswordKeyBadge()
+    {
+        if (_isGuestMode || _activeTab == null || _activeTab.IsIncognito)
+        {
+            PasswordKeyBtn.Content = "🔑";
+            PasswordKeyBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+            return;
+        }
+
+        var matches = _passwordVault.GetMatchesForUrl(_activeTab.Url);
+        if (matches.Count > 0)
+        {
+            PasswordKeyBtn.Content = $"🔑 {matches.Count}";
+            PasswordKeyBtn.Foreground = new SolidColorBrush(Color.FromRgb(217, 119, 6));
+        }
+        else
+        {
+            PasswordKeyBtn.Content = "🔑";
+            PasswordKeyBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
+        }
+    }
+
+    private void PasswordKeyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var currentUrl = _activeTab?.Url ?? "";
+        var matches = _passwordVault.GetMatchesForUrl(currentUrl);
+
+        if (matches.Count > 0)
+        {
+            var header = new System.Windows.Controls.MenuItem { Header = $"Tài khoản đã lưu cho {PasswordVaultService.NormalizeDomain(currentUrl)}:", IsEnabled = false };
+            menu.Items.Add(header);
+
+            foreach (var cred in matches)
+            {
+                var c = cred;
+                var label = string.IsNullOrWhiteSpace(c.Note) ? c.Username : $"{c.Username} ({c.Note})";
+                var fillItem = new System.Windows.Controls.MenuItem { Header = $"⚡ Điền: {label}" };
+                fillItem.Click += async (_, _) =>
+                {
+                    bool ok = await _scripts.AutofillCredentialAsync(_activeTab?.WebView, c.Username, c.Password, onlyIfEmpty: false);
+                    ShowToast(ok ? $"🔑 Đã điền tài khoản \"{c.Username}\"!" : "Không tìm thấy ô nhập mật khẩu trên trang này (bạn có thể Copy từ Kho Mật khẩu).");
+                };
+                menu.Items.Add(fillItem);
+            }
+            menu.Items.Add(new Separator());
+        }
+
+        var addHere = new System.Windows.Controls.MenuItem { Header = "＋ Lưu tài khoản mới cho trang này..." };
+        addHere.Click += (_, _) =>
+        {
+            OpenRightDrawer("passwords");
+            AddPasswordFormBorder.Visibility = Visibility.Visible;
+            NewPassDomainBox.Text = PasswordVaultService.NormalizeDomain(currentUrl);
+            NewPassUserBox.Focus();
+        };
+        menu.Items.Add(addHere);
+
+        var openVault = new System.Windows.Controls.MenuItem { Header = $"🔑 Mở Kho Mật khẩu ({_passwordVault.Credentials.Count} mục) & Nhập CSV Chrome" };
+        openVault.Click += (_, _) => OpenRightDrawer("passwords");
+        menu.Items.Add(openVault);
+
+        menu.PlacementTarget = PasswordKeyBtn;
+        menu.IsOpen = true;
+    }
+
+    private void RefreshPasswordsList()
+    {
+        if (PasswordsListBox == null) return;
+        var q = (PasswordSearchBox?.Text ?? "").Trim();
+        var list = string.IsNullOrEmpty(q)
+            ? _passwordVault.Credentials.ToList()
+            : _passwordVault.Credentials.Where(c =>
+                c.Domain.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                c.Username.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                c.Note.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        PasswordsListBox.ItemsSource = list;
+    }
+
+    private void PasswordSearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshPasswordsList();
+
+    private void ToggleAddPasswordForm_Click(object sender, RoutedEventArgs e)
+    {
+        if (AddPasswordFormBorder.Visibility == Visibility.Visible)
+        {
+            AddPasswordFormBorder.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            AddPasswordFormBorder.Visibility = Visibility.Visible;
+            if (string.IsNullOrWhiteSpace(NewPassDomainBox.Text) && _activeTab != null)
+                NewPassDomainBox.Text = PasswordVaultService.NormalizeDomain(_activeTab.Url);
+            NewPassDomainBox.Focus();
+        }
+    }
+
+    private void CancelAddPasswordForm_Click(object sender, RoutedEventArgs e)
+    {
+        AddPasswordFormBorder.Visibility = Visibility.Collapsed;
+    }
+
+    private void SaveManualPassword_Click(object sender, RoutedEventArgs e)
+    {
+        var domain = NewPassDomainBox.Text.Trim();
+        var user = NewPassUserBox.Text.Trim();
+        var pass = NewPassSecretBox.Password;
+        var note = NewPassNoteBox.Text.Trim();
+
+        if (string.IsNullOrEmpty(domain) || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
+        {
+            ShowToast("⚠ Hãy nhập đủ Website, Tài khoản và Mật khẩu.");
+            return;
+        }
+
+        _passwordVault.Upsert(domain, user, pass, note);
+        NewPassDomainBox.Clear();
+        NewPassUserBox.Clear();
+        NewPassSecretBox.Clear();
+        NewPassNoteBox.Clear();
+        AddPasswordFormBorder.Visibility = Visibility.Collapsed;
+
+        RefreshPasswordsList();
+        UpdatePasswordKeyBadge();
+        ShowToast($"🔑 Đã lưu tài khoản \"{user}\" vào Kho Mật khẩu mã hóa!");
+    }
+
+    private void ImportChromePasswordsCsv_Click(object sender, RoutedEventArgs e)
+    {
+        var ofd = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Chọn file CSV mật khẩu xuất từ Google Chrome / Edge",
+            Filter = "CSV Files (*.csv)|*.csv|All Files (*.*)|*.*"
+        };
+
+        if (ofd.ShowDialog(this) == true)
+        {
+            var (_, _, msg) = _passwordVault.ImportFromChromeCsv(ofd.FileName);
+            RefreshPasswordsList();
+            UpdatePasswordKeyBadge();
+            ShowToast(msg);
+        }
+    }
+
+    private async void AutofillPasswordItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SavedCredential cred })
+        {
+            bool ok = await _scripts.AutofillCredentialAsync(_activeTab?.WebView, cred.Username, cred.Password, onlyIfEmpty: false);
+            ShowToast(ok
+                ? $"⚡ Đã điền \"{cred.Username}\" vào trang hiện tại!"
+                : "Trang hiện tại không có ô nhập đăng nhập hiển thị.");
+        }
+    }
+
+    private void CopyPasswordUser_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SavedCredential cred })
+        {
+            Clipboard.SetText(cred.Username);
+            ShowToast($"👤 Đã copy tài khoản: {cred.Username}");
+        }
+    }
+
+    private void CopyPasswordSecret_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SavedCredential cred })
+        {
+            if (!EnsureVaultPinUnlocked()) return;
+            Clipboard.SetText(cred.Password);
+            ShowToast($"🔑 Đã copy mật khẩu của {cred.Domain} vào Clipboard!");
+        }
+    }
+
+    private void ToggleRevealPassword_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SavedCredential cred })
+        {
+            if (!cred.IsPasswordVisible && !EnsureVaultPinUnlocked()) return;
+            cred.IsPasswordVisible = !cred.IsPasswordVisible;
+        }
+    }
+
+    private void DeletePasswordItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SavedCredential cred })
+        {
+            var ask = System.Windows.MessageBox.Show(
+                $"Xóa tài khoản \"{cred.Username}\" của trang {cred.Domain}?",
+                "Xóa mật khẩu đã lưu",
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Warning);
+            if (ask == System.Windows.MessageBoxResult.Yes)
+            {
+                _passwordVault.Remove(cred);
+                RefreshPasswordsList();
+                UpdatePasswordKeyBadge();
+                ShowToast("🗑 Đã xóa tài khoản khỏi Kho Mật khẩu.");
+            }
+        }
+    }
+
+    private bool EnsureVaultPinUnlocked()
+    {
+        if (string.IsNullOrEmpty(_storage.Settings.LockPin) || _vaultPinUnlockedThisSession)
+            return true;
+
+        // Prompt simple inline PIN verification window before revealing/copying secrets
+        var dlg = new Window
+        {
+            Title = "Xác nhận mã PIN",
+            Width = 340,
+            Height = 180,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (Brush)(Application.Current.TryFindResource("LbBgPopup") ?? Brushes.White),
+            Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black)
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new System.Windows.Controls.TextBlock { Text = "🔐 Nhập mã PIN trình duyệt để xem/copy mật khẩu:", Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap });
+        var pinBox = new System.Windows.Controls.PasswordBox { Padding = new Thickness(8, 6, 8, 6), FontSize = 14 };
+        panel.Children.Add(pinBox);
+        var okBtn = new System.Windows.Controls.Button { Content = "Xác nhận", Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right };
+        okBtn.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+        pinBox.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) { dlg.DialogResult = true; dlg.Close(); } };
+        panel.Children.Add(okBtn);
+        dlg.Content = panel;
+        dlg.Loaded += (_, _) => pinBox.Focus();
+
+        if (dlg.ShowDialog() == true && pinBox.Password == _storage.Settings.LockPin)
+        {
+            _vaultPinUnlockedThisSession = true;
+            return true;
+        }
+
+        ShowToast("❌ Mã PIN chưa đúng — không thể xem mật khẩu.");
+        return false;
     }
 
     // =========================================================================

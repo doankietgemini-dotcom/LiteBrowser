@@ -92,6 +92,85 @@ public class ScriptInjectorService
         setInterval(checkYt, 350);
         setTimeout(checkYt, 500);
     }
+
+    // 3. Smart Login Credential Capture (works on standard forms & React/Vue/SPA login pages)
+    let lastCapturedPass = '';
+    let lastCapturedUser = '';
+
+    const findBestUsername = (passEl) => {
+        const scope = (passEl && passEl.form) || document;
+        const inputs = Array.from(scope.querySelectorAll('input')).filter(el => {
+            if (!el || el === passEl || el.disabled || el.offsetParent === null) return false;
+            const t = (el.type || 'text').toLowerCase();
+            return t === 'email' || t === 'text' || t === 'tel' || t === 'username';
+        });
+        // Prefer input directly preceding password field, or matching email/user name/autocomplete hints
+        const hintMatch = inputs.find(el => {
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
+            return (el.value || '').trim().length > 0 && /(user|email|mail|login|phone|account|ident|sdt|tài khoản|tai khoan)/i.test(sig);
+        });
+        if (hintMatch) return hintMatch.value.trim();
+
+        const filled = inputs.filter(el => (el.value || '').trim().length > 0);
+        if (filled.length > 0) return filled[filled.length - 1].value.trim();
+        return lastCapturedUser;
+    };
+
+    const emitCredentialIfReady = (passEl) => {
+        try {
+            const pw = passEl ? (passEl.value || '') : lastCapturedPass;
+            if (!pw || pw.length < 2) return;
+            const usr = findBestUsername(passEl) || lastCapturedUser;
+            if (!usr) return;
+            window.chrome?.webview?.postMessage(JSON.stringify({
+                type: 'savePasswordPrompt',
+                url: location.href,
+                username: usr,
+                password: pw
+            }));
+            lastCapturedPass = '';
+        } catch {}
+    };
+
+    document.addEventListener('input', (e) => {
+        const el = e.target;
+        if (!el || el.tagName !== 'INPUT') return;
+        const t = (el.type || '').toLowerCase();
+        if (t === 'password' && el.value) {
+            lastCapturedPass = el.value;
+            const u = findBestUsername(el);
+            if (u) lastCapturedUser = u;
+        } else if ((t === 'email' || t === 'text' || t === 'tel') && el.value && el.value.trim().length >= 3) {
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
+            if (/(user|email|mail|login|phone|account|ident)/i.test(sig) || document.querySelector('input[type=""password""]')) {
+                lastCapturedUser = el.value.trim();
+            }
+        }
+    }, true);
+
+    document.addEventListener('submit', (e) => {
+        const form = e.target;
+        const pw = form && form.querySelector ? form.querySelector('input[type=""password""]') : null;
+        if (pw && pw.value) emitCredentialIfReady(pw);
+    }, true);
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && e.target.type === 'password') {
+            emitCredentialIfReady(e.target);
+        }
+    }, true);
+
+    document.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('button, input[type=""submit""], [role=""button""]') : null;
+        if (!btn) return;
+        const pw = document.querySelector('input[type=""password""]');
+        if ((pw && pw.value) || lastCapturedPass) {
+            const label = ((btn.innerText || btn.value || '') + ' ' + (btn.type || '')).toLowerCase();
+            if (btn.type === 'submit' || /(log ?in|sign ?in|đăng nhập|dang nhap|tiếp|next|continue|submit)/i.test(label)) {
+                emitCredentialIfReady(pw);
+            }
+        }
+    }, true);
 })();";
 
     public async Task ApplyPageEnhancementsAsync(
@@ -722,6 +801,72 @@ public class ScriptInjectorService
         catch
         {
             return "";
+        }
+    }
+
+    public async Task<bool> AutofillCredentialAsync(WebView2? webView, string username, string password, bool onlyIfEmpty = false)
+    {
+        if (webView?.CoreWebView2 == null) return false;
+        var userJson = JsonSerializer.Serialize(username ?? "");
+        var passJson = JsonSerializer.Serialize(password ?? "");
+        var onlyEmptyJs = onlyIfEmpty ? "true" : "false";
+
+        var js = $@"
+(() => {{
+    const userVal = {userJson};
+    const passVal = {passJson};
+    const onlyIfEmpty = {onlyEmptyJs};
+
+    const setNativeVal = (el, val) => {{
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(el, val);
+        else el.value = val;
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+    }};
+
+    const isVisible = (el) => el && !el.disabled && !el.readOnly && el.offsetParent !== null;
+
+    const passInputs = Array.from(document.querySelectorAll('input[type=""password""]')).filter(isVisible);
+    const pwEl = passInputs[0] || null;
+
+    // Find username input inside same form or page
+    const scope = (pwEl && pwEl.form) || document;
+    const textInputs = Array.from(scope.querySelectorAll('input')).filter(el => {{
+        if (!isVisible(el) || el === pwEl) return false;
+        const t = (el.type || 'text').toLowerCase();
+        return t === 'email' || t === 'text' || t === 'tel' || t === 'username';
+    }});
+
+    const userEl = textInputs.find(el => {{
+        const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
+        return /(user|email|mail|login|phone|account|ident|sdt|tài khoản|tai khoan)/i.test(sig);
+    }}) || (pwEl ? textInputs[0] : null);
+
+    if (!pwEl && !userEl) return false;
+    if (onlyIfEmpty && pwEl && pwEl.value && pwEl.value.length > 0) return false;
+
+    let filled = false;
+    if (userEl && userVal && (!onlyIfEmpty || !userEl.value)) {{
+        setNativeVal(userEl, userVal);
+        filled = true;
+    }}
+    if (pwEl && passVal) {{
+        setNativeVal(pwEl, passVal);
+        filled = true;
+    }}
+    return filled;
+}})();";
+
+        try
+        {
+            var res = await webView.CoreWebView2.ExecuteScriptAsync(js);
+            return res.Contains("true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 

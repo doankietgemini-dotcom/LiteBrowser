@@ -17,6 +17,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="30" />
             <RowDefinition Height="42" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -99,6 +100,10 @@
                             <Button Content="🧹" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
                                     Click="CopyCleanUrl_Click"
                                     ToolTip="Copy Link sạch đã cắt fbclid, utm_*, si (Ctrl+Shift+C)" />
+                            <Button x:Name="PasswordKeyBtn" Content="🔑" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
+                                    FontSize="12.5" FontWeight="SemiBold"
+                                    Click="PasswordKeyBtn_Click"
+                                    ToolTip="Điền nhanh tài khoản đã lưu hoặc mở Kho Mật khẩu (Mã hóa DPAPI)" />
                             <Button x:Name="BookmarkStarBtn" Content="☆" Style="{StaticResource IconToolBtn}" Height="24" MinWidth="26" Padding="5,2"
                                     FontSize="14"
                                     Click="ToggleBookmark_Click"
@@ -174,8 +179,32 @@
             </Grid>
         </Border>
 
-        <!-- ROW 2: Main Browser Workspace (Vertical Sidebar + Framed Web Canvas + Sliding Drawer) -->
-        <Grid x:Name="WorkspaceGrid" Grid.Row="2">
+        <!-- ROW 2: Non-Intrusive Save Password Prompt Bar (Zero HWND overlap!) -->
+        <Border x:Name="SavePasswordBar"
+                Grid.Row="2"
+                Background="{DynamicResource LbToastBg}"
+                BorderBrush="{DynamicResource LbAccent}"
+                BorderThickness="0,0,0,1"
+                Padding="14,7"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="🔑 " FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SavePasswordPromptText" Text="Lưu tài khoản &amp; mật khẩu cho trang này?" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource LbToastText}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="✔ Lưu mật khẩu" Style="{StaticResource AccentPillBtn}" Padding="12,4" Margin="0,0,6,0" Click="ConfirmSavePassword_Click" />
+                    <Button Content="✕ Bỏ qua" Style="{StaticResource IconToolBtn}" Height="26" Padding="9,2" Click="DismissSavePassword_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ROW 3: Main Browser Workspace (Vertical Sidebar + Framed Web Canvas + Sliding Drawer) -->
+        <Grid x:Name="WorkspaceGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarCol" Width="238" />
                 <ColumnDefinition Width="*" />
@@ -872,12 +901,89 @@
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
+                    <!-- 6. Encrypted Password Vault Panel (DPAPI + Chrome CSV Import) -->
+                    <Grid x:Name="DrawerPasswordsPanel" Grid.Row="1" Margin="10" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Top Actions -->
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                            <Button Content="＋ Thêm TK/MK" Style="{StaticResource AccentPillBtn}" Padding="9,5" Margin="0,0,6,0" Click="ToggleAddPasswordForm_Click" />
+                            <Button Content="📥 Nhập CSV Chrome" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorder}" Padding="9,5" Click="ImportChromePasswordsCsv_Click" ToolTip="Nhập mật khẩu đã xuất từ Chrome (chrome://password-manager/settings)" />
+                        </StackPanel>
+
+                        <!-- Collapsible Add Credential Form -->
+                        <Border x:Name="AddPasswordFormBorder" Grid.Row="1" Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbAccent}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="Thêm / Cập nhật Tài khoản:" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource LbTextPrimary}" Margin="0,0,0,6" />
+                                <TextBlock Text="Website / Domain (VD: facebook.com):" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
+                                <TextBox x:Name="NewPassDomainBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,5" />
+                                <TextBlock Text="Tài khoản / Email / SĐT:" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
+                                <TextBox x:Name="NewPassUserBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,5" />
+                                <TextBlock Text="Mật khẩu:" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
+                                <PasswordBox x:Name="NewPassSecretBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,5" />
+                                <TextBlock Text="Ghi chú (tùy chọn):" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
+                                <TextBox x:Name="NewPassNoteBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,8" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="Hủy" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Margin="0,0,6,0" Click="CancelAddPasswordForm_Click" />
+                                    <Button Content="✔ Lưu vào Kho" Style="{StaticResource AccentPillBtn}" Padding="10,4" Click="SaveManualPassword_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Search Box -->
+                        <TextBox x:Name="PasswordSearchBox"
+                                 Grid.Row="2"
+                                 Background="{DynamicResource LbBgInput}"
+                                 Foreground="{DynamicResource LbTextPrimary}"
+                                 BorderBrush="{DynamicResource LbBorder}"
+                                 Padding="8,6"
+                                 Margin="0,0,0,8"
+                                 ToolTip="Tìm theo tên trang web hoặc tài khoản..."
+                                 TextChanged="PasswordSearchBox_TextChanged" />
+
+                        <!-- Credentials List -->
+                        <ListBox x:Name="PasswordsListBox"
+                                 Grid.Row="3"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,3">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Domain}" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource LbAccentText}" TextTrimming="CharacterEllipsis" />
+                                                <Button Grid.Column="1" Content="🗑" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Height="22" MinWidth="24" Padding="3,0" Click="DeletePasswordItem_Click" ToolTip="Xóa tài khoản này" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding Username}" FontSize="12" Foreground="{DynamicResource LbTextPrimary}" Margin="0,2,0,2" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DisplayPassword}" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource LbTextSecondary}" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" />
+                                            <WrapPanel>
+                                                <Button Content="⚡ Điền" Tag="{Binding}" Style="{StaticResource AccentPillBtn}" Padding="8,3" FontSize="11" Margin="0,0,5,0" Click="AutofillPasswordItem_Click" ToolTip="Điền thẳng vào trang web đang mở" />
+                                                <Button Content="👤 Copy TK" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Height="23" Padding="6,1" FontSize="11" Margin="0,0,4,0" Click="CopyPasswordUser_Click" />
+                                                <Button Content="🔑 Copy MK" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Height="23" Padding="6,1" FontSize="11" Margin="0,0,4,0" Click="CopyPasswordSecret_Click" />
+                                                <Button Content="{Binding ToggleVisibilityText}" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Height="23" MinWidth="26" Padding="4,1" FontSize="11" Click="ToggleRevealPassword_Click" ToolTip="Hiện / Ẩn mật khẩu" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
 
         <!-- Full-Window PIN Lock Screen -->
-        <Grid x:Name="LockScreenOverlay" Grid.Row="1" Grid.RowSpan="2" Background="{DynamicResource LbBgBase}" Visibility="Collapsed">
+        <Grid x:Name="LockScreenOverlay" Grid.Row="1" Grid.RowSpan="3" Background="{DynamicResource LbBgBase}" Visibility="Collapsed">
             <Border Width="340" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbAccent}" BorderThickness="1.5" CornerRadius="14" Padding="24">
                 <StackPanel>
@@ -889,9 +995,9 @@
             </Border>
         </Grid>
 
-        <!-- ROW 3: Non-Intrusive Bottom Toast Notification Strip -->
+        <!-- ROW 4: Non-Intrusive Bottom Toast Notification Strip -->
         <Border x:Name="ToastBar"
-                Grid.Row="3"
+                Grid.Row="4"
                 Background="{DynamicResource LbToastBg}"
                 BorderBrush="{DynamicResource LbAccent}"
                 BorderThickness="0,1,0,0"

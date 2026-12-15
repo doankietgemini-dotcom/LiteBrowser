@@ -61,7 +61,7 @@ public class WebViewEnvironmentService
         s.IsStatusBarEnabled = false; // Cleaner minimal look; we show URL/status ourselves
         s.IsZoomControlEnabled = true;
         s.IsGeneralAutofillEnabled = false;
-        s.IsPasswordAutosaveEnabled = !isIncognito;
+        s.IsPasswordAutosaveEnabled = false; // Handled cleanly by LiteBrowser's encrypted DPAPI PasswordVaultService
     }
 
     public async Task<string> ClearDiskCacheAsync(WebView2? anyActiveWebView)

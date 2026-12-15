@@ -452,6 +452,45 @@ public class HistoryItem
     public DateTime VisitedAt { get; set; } = DateTime.Now;
 }
 
+public class SavedCredential : INotifyPropertyChanged
+{
+    private bool _isPasswordVisible;
+
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Domain { get; set; } = "";
+    public string OriginUrl { get; set; } = "";
+    public string Username { get; set; } = "";
+    public string Password { get; set; } = "";
+    public string Note { get; set; } = "";
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    [JsonIgnore]
+    public bool IsPasswordVisible
+    {
+        get => _isPasswordVisible;
+        set
+        {
+            if (_isPasswordVisible != value)
+            {
+                _isPasswordVisible = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(DisplayPassword));
+                OnPropertyChanged(nameof(ToggleVisibilityText));
+            }
+        }
+    }
+
+    [JsonIgnore]
+    public string DisplayPassword => IsPasswordVisible ? Password : new string('•', Math.Clamp(Password.Length, 6, 12));
+
+    [JsonIgnore]
+    public string ToggleVisibilityText => IsPasswordVisible ? "🙈" : "👁";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
 public class UserScriptRule : INotifyPropertyChanged
 {
     private bool _isEnabled = true;
