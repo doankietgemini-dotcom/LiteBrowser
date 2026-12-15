@@ -27,6 +27,14 @@ public partial class ProfilePickerWindow : FluentWindow
         _spawnNewProcessOnSelect = spawnNewProcessOnSelect;
 
         ProfilesItemsControl.ItemsSource = _items;
+        Loaded += (_, _) =>
+        {
+            var work = SystemParameters.WorkArea;
+            if (Width > work.Width - 24) Width = Math.Max(640, work.Width - 24);
+            if (Height > work.Height - 24) Height = Math.Max(460, work.Height - 24);
+            Left = work.Left + Math.Max(0, (work.Width - Width) / 2.0);
+            Top = work.Top + Math.Max(0, (work.Height - Height) / 2.0);
+        };
         ReloadList();
     }
 

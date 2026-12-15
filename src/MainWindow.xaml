@@ -4,9 +4,10 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="LiteBrowser"
                  Icon="pack://application:,,,/Assets/app.ico"
-                 Width="1360" Height="860"
-                 MinWidth="820" MinHeight="520"
+                 Width="1120" Height="660"
+                 MinWidth="680" MinHeight="460"
                  WindowStartupLocation="CenterScreen"
+                 WindowState="Maximized"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica"
                  WindowCornerPreference="Round"
@@ -187,7 +188,7 @@
         <!-- ROW 3: Main Browser Workspace (Vertical Sidebar + Framed Web Canvas + Sliding Drawer) -->
         <Grid x:Name="WorkspaceGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarCol" Width="238" />
+                <ColumnDefinition x:Name="SidebarCol" Width="218" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition x:Name="RightDrawerCol" Width="0" />
             </Grid.ColumnDefinitions>

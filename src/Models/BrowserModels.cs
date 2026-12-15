@@ -432,6 +432,9 @@ public class AppSettings
     public string LockPin { get; set; } = ""; // Empty = no PIN, or 4-8 digits
     public bool SidebarCompact { get; set; } = false;
     public bool AlwaysOnTop { get; set; } = false;
+    public bool WindowMaximized { get; set; } = true;
+    public double WindowWidth { get; set; } = 1120;
+    public double WindowHeight { get; set; } = 680;
     public string UpdateGitHubRepo { get; set; } = "doankietgemini-dotcom/LiteBrowser";
     public bool CheckUpdateOnStartup { get; set; } = true;
 }

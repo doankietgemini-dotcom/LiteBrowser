@@ -105,6 +105,7 @@ public partial class MainWindow : FluentWindow
         UpdateProfilePillVisual();
 
         _storage.LoadAll();
+        ApplySmartWindowFit();
         _passwordVault.Load();
         _adBlock.Initialize();
 
@@ -209,6 +210,12 @@ public partial class MainWindow : FluentWindow
     private void SaveCurrentSession()
     {
         if (_isGuestMode) return;
+        _storage.Settings.WindowMaximized = WindowState == WindowState.Maximized;
+        if (WindowState == WindowState.Normal)
+        {
+            _storage.Settings.WindowWidth = Width;
+            _storage.Settings.WindowHeight = Height;
+        }
         var session = new SessionData
         {
             ActiveSpaceId = _activeSpaceId,
@@ -1032,9 +1039,26 @@ public partial class MainWindow : FluentWindow
         ApplySidebarCompactVisual(_storage.Settings.SidebarCompact);
     }
 
+    private void ApplySmartWindowFit()
+    {
+        var work = SystemParameters.WorkArea;
+        double maxW = Math.Max(680, work.Width - 24);
+        double maxH = Math.Max(460, work.Height - 24);
+
+        double desiredW = _storage.Settings.WindowWidth > 0 ? _storage.Settings.WindowWidth : 1120;
+        double desiredH = _storage.Settings.WindowHeight > 0 ? _storage.Settings.WindowHeight : 660;
+
+        Width = Math.Min(desiredW, maxW);
+        Height = Math.Min(desiredH, maxH);
+        Left = work.Left + Math.Max(0, (work.Width - Width) / 2.0);
+        Top = work.Top + Math.Max(0, (work.Height - Height) / 2.0);
+
+        WindowState = _storage.Settings.WindowMaximized ? WindowState.Maximized : WindowState.Normal;
+    }
+
     private void ApplySidebarCompactVisual(bool compact)
     {
-        SidebarCol.Width = new GridLength(compact ? 58 : 238);
+        SidebarCol.Width = new GridLength(compact ? 58 : 218);
         SpacesBar.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         FavoritesGrid.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         NewIncognitoBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
