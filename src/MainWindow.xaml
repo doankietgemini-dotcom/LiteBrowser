@@ -757,6 +757,7 @@
                                     </Grid>
                                     <CheckBox x:Name="SettingShowPickerOnStartChk" Content="Hiện màn hình Chọn tài khoản khi khởi động" Foreground="{DynamicResource LbTextPrimary}" Margin="0,2" Checked="SettingShowPickerOnStart_Changed" Unchecked="SettingShowPickerOnStart_Changed" />
                                     <CheckBox x:Name="SettingRestoreSessionChk" Content="Khôi phục tab phiên trước (Lazy Load 0 MB)" Foreground="{DynamicResource LbTextPrimary}" Margin="0,4,0,2" Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed" />
+                                    <CheckBox x:Name="SettingTabSoundsChk" Content="🔊 Phát tiếng Pop khi mở / đóng tab" Foreground="{DynamicResource LbTextPrimary}" Margin="0,4,0,2" Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed" />
                                     <CheckBox x:Name="SettingBlockBgAutoplayChk" Content="Chặn tự phát nhạc/video ở các tab nền" Foreground="{DynamicResource LbTextPrimary}" Margin="0,4,0,0" Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed" />
                                 </StackPanel>
                             </Border>

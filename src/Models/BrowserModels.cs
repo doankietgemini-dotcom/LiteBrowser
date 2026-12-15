@@ -425,6 +425,7 @@ public class AppSettings
     public string HomePage { get; set; } = "https://www.google.com";
     public int AutoSleepMinutes { get; set; } = 5; // 0 = off
     public bool RestoreSessionOnStartup { get; set; } = true;
+    public bool EnableTabSounds { get; set; } = true;
     public bool AdBlockEnabled { get; set; } = true;
     public bool PopupBlockerEnabled { get; set; } = true;
     public HashSet<string> PopupAllowedDomains { get; set; } = new(StringComparer.OrdinalIgnoreCase);

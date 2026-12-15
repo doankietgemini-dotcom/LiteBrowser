@@ -294,7 +294,7 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    private BrowserTabItem CreateAndSelectTab(string url, bool isIncognito = false, string? spaceId = null, bool selectImmediately = true)
+    private BrowserTabItem CreateAndSelectTab(string url, bool isIncognito = false, string? spaceId = null, bool selectImmediately = true, bool playSound = true)
     {
         if (_isGuestMode) isIncognito = true;
         var targetSpace = spaceId ?? _activeSpaceId;
@@ -315,7 +315,13 @@ public partial class MainWindow : Window
             if (selectImmediately)
             {
                 TabsListBox.SelectedItem = tab;
+                TabsListBox.ScrollIntoView(tab);
             }
+        }
+
+        if (playSound)
+        {
+            UiSoundService.PlayTabOpen(_storage.Settings.EnableTabSounds);
         }
 
         SaveCurrentSession();
@@ -804,8 +810,13 @@ public partial class MainWindow : Window
         UpdateRamMeter();
     }
 
-    private void CloseTab(BrowserTabItem tab)
+    private void CloseTab(BrowserTabItem tab, bool playSound = true)
     {
+        if (playSound)
+        {
+            UiSoundService.PlayTabClose(_storage.Settings.EnableTabSounds);
+        }
+
         if (!tab.IsIncognito && !string.IsNullOrWhiteSpace(tab.Url) && tab.Url != "about:blank")
         {
             _recentlyClosed.Push((tab.Title, tab.Url, tab.SpaceId));
@@ -829,7 +840,7 @@ public partial class MainWindow : Window
 
         if (_visibleSpaceTabs.Count == 0)
         {
-            CreateAndSelectTab(_storage.Settings.HomePage, isIncognito: false, spaceId: _activeSpaceId, selectImmediately: true);
+            CreateAndSelectTab(_storage.Settings.HomePage, isIncognito: false, spaceId: _activeSpaceId, selectImmediately: true, playSound: false);
         }
         else if (tab == _activeTab)
         {
@@ -1364,7 +1375,8 @@ public partial class MainWindow : Window
         if (sender is System.Windows.Controls.MenuItem { Tag: BrowserTabItem keep })
         {
             var others = _visibleSpaceTabs.Where(t => t != keep).ToList();
-            foreach (var o in others) CloseTab(o);
+            foreach (var o in others) CloseTab(o, playSound: false);
+            if (others.Count > 0) UiSoundService.PlayTabClose(_storage.Settings.EnableTabSounds);
             TabsListBox.SelectedItem = keep;
         }
     }
@@ -2278,6 +2290,7 @@ public partial class MainWindow : Window
 
             SettingShowPickerOnStartChk.IsChecked = _profileManager.Registry.ShowOnStartup;
             SettingRestoreSessionChk.IsChecked = s.RestoreSessionOnStartup;
+            SettingTabSoundsChk.IsChecked = s.EnableTabSounds;
             SettingBlockBgAutoplayChk.IsChecked = s.BlockBackgroundAutoplay;
             SettingAdBlockChk.IsChecked = s.AdBlockEnabled;
             SettingPopupBlockerChk.IsChecked = s.PopupBlockerEnabled;
@@ -2393,6 +2406,7 @@ public partial class MainWindow : Window
         if (_isSuppressingSettingEvents) return;
         var s = _storage.Settings;
         s.RestoreSessionOnStartup = SettingRestoreSessionChk.IsChecked == true;
+        s.EnableTabSounds = SettingTabSoundsChk.IsChecked == true;
         s.BlockBackgroundAutoplay = SettingBlockBgAutoplayChk.IsChecked == true;
         s.AdBlockEnabled = SettingAdBlockChk.IsChecked == true;
         s.PopupBlockerEnabled = SettingPopupBlockerChk.IsChecked == true;
