@@ -253,36 +253,45 @@ public partial class MainWindow : Window
 
     private void RefreshSpaceVisuals()
     {
-        string spaceLabel = _activeSpaceId switch
-        {
-            "work" => "💼 Công việc",
-            "study" => "📚 Học tập",
-            _ => "🏠 Cá nhân"
-        };
-        string accentHex = _activeSpaceId switch
-        {
-            "work" => "#10B981",
-            "study" => "#F59E0B",
-            _ => "#6366F1"
-        };
-
         UpdateWindowTitle();
-        var accentBrush = (SolidColorBrush)new BrushConverter().ConvertFromString(accentHex)!;
-        var idleBg = (Brush)(Application.Current.TryFindResource("LbBgCard") ?? Brushes.Transparent);
-        var idleFg = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
-
-        SpacePersonalBtn.Background = _activeSpaceId == "personal" ? accentBrush : idleBg;
-        SpacePersonalBtn.Foreground = _activeSpaceId == "personal" ? Brushes.White : idleFg;
-        SpaceWorkBtn.Background = _activeSpaceId == "work" ? accentBrush : idleBg;
-        SpaceWorkBtn.Foreground = _activeSpaceId == "work" ? Brushes.White : idleFg;
-        SpaceStudyBtn.Background = _activeSpaceId == "study" ? accentBrush : idleBg;
-        SpaceStudyBtn.Foreground = _activeSpaceId == "study" ? Brushes.White : idleFg;
 
         _visibleSpaceTabs.Clear();
         foreach (var t in _allTabs.Where(t => t.SpaceId == _activeSpaceId))
         {
             _visibleSpaceTabs.Add(t);
         }
+    }
+
+    private void SpacesDropdownBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+
+        var mSearch = new System.Windows.Controls.MenuItem { Header = "🔍 Tìm kiếm Tab & Lệnh nhanh (Ctrl+K)" };
+        mSearch.Click += (_, _) => ShowCommandPalette();
+        menu.Items.Add(mSearch);
+
+        menu.Items.Add(new Separator());
+        var mPersonal = new System.Windows.Controls.MenuItem { Header = "🏠 Không gian: Cá nhân", IsChecked = _activeSpaceId == "personal" };
+        mPersonal.Click += (_, _) => SwitchToSpace("personal");
+        var mWork = new System.Windows.Controls.MenuItem { Header = "💼 Không gian: Công việc", IsChecked = _activeSpaceId == "work" };
+        mWork.Click += (_, _) => SwitchToSpace("work");
+        var mStudy = new System.Windows.Controls.MenuItem { Header = "📚 Không gian: Học tập", IsChecked = _activeSpaceId == "study" };
+        mStudy.Click += (_, _) => SwitchToSpace("study");
+
+        menu.Items.Add(mPersonal);
+        menu.Items.Add(mWork);
+        menu.Items.Add(mStudy);
+
+        menu.Items.Add(new Separator());
+        var mBmBar = new System.Windows.Controls.MenuItem
+        {
+            Header = _storage.Settings.SidebarCompact ? "👁 Hiện thanh Dấu trang (Ctrl+B)" : "🙈 Ẩn thanh Dấu trang (Ctrl+B)"
+        };
+        mBmBar.Click += (_, _) => ToggleSidebar_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mBmBar);
+
+        menu.PlacementTarget = SpacesDropdownBtn;
+        menu.IsOpen = true;
     }
 
     private BrowserTabItem CreateAndSelectTab(string url, bool isIncognito = false, string? spaceId = null, bool selectImmediately = true)
@@ -866,9 +875,7 @@ public partial class MainWindow : Window
         int frozenCount = _allTabs.Count(t => t.SleepState == TabSleepState.Frozen);
         int unloadedCount = _allTabs.Count(t => t.SleepState == TabSleepState.Unloaded);
 
-        RamUsageText.Text = _storage.Settings.SidebarCompact
-            ? $"{totalMb}M"
-            : $"⚡ RAM: {totalMb} MB";
+        RamUsageText.Text = $"⚡ {totalMb} MB";
 
         RamUsageText.ToolTip =
             $"Tổng RAM trình duyệt: {totalMb} MB\n" +
@@ -1096,15 +1103,10 @@ public partial class MainWindow : Window
         WindowState = _storage.Settings.WindowMaximized ? WindowState.Maximized : WindowState.Normal;
     }
 
-    private void ApplySidebarCompactVisual(bool compact)
+    private void ApplySidebarCompactVisual(bool hideBookmarksBar)
     {
-        SidebarCol.Width = new GridLength(compact ? 58 : 218);
-        SpacesBar.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        FavoritesGrid.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        NewIncognitoBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        NewTabMainBtn.Content = compact ? "＋" : "＋ Tab mới";
-        SleepAllBgBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        FooterToolsGrid.Columns = compact ? 1 : 5;
+        BookmarksBarRow.Height = new GridLength(hideBookmarksBar ? 0 : 30);
+        BookmarksBarBorder.Visibility = hideBookmarksBar ? Visibility.Collapsed : Visibility.Visible;
         UpdateRamMeter();
     }
 
@@ -1438,7 +1440,6 @@ public partial class MainWindow : Window
         SecondarySplitCol.Width = new GridLength(1, GridUnitType.Star);
         SplitDivider.Visibility = Visibility.Visible;
         SecondarySplitContainer.Visibility = Visibility.Visible;
-        SplitViewBtn.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
 
         foreach (UIElement child in SplitWebHost.Children)
             child.Visibility = Visibility.Collapsed;
@@ -1482,7 +1483,6 @@ public partial class MainWindow : Window
         SecondarySplitCol.Width = new GridLength(0);
         SplitDivider.Visibility = Visibility.Collapsed;
         SecondarySplitContainer.Visibility = Visibility.Collapsed;
-        SplitViewBtn.Foreground = (Brush)(Application.Current.TryFindResource("LbTextPrimary") ?? Brushes.Black);
     }
 
     // =========================================================================
@@ -1769,11 +1769,42 @@ public partial class MainWindow : Window
         }
         menu.Items.Add(grpUi);
 
-        // ── TÌM LỆNH NHANH ─────────────────────────────────────────────────────
+        // ── NHÓM 5: ĐA NHIỆM & CÀI ĐẶT (KIỂU MENU 3 CHẤM CHROME) ───────────────
         menu.Items.Add(new Separator());
-        var mCmd = new System.Windows.Controls.MenuItem { Header = "⌘  Tìm nhanh mọi lệnh (Command Palette — Ctrl+K)" };
+
+        var mSplit = new System.Windows.Controls.MenuItem { Header = _isSplitViewActive ? "◫  Đóng Split View (Chia đôi)" : "◫  Chia đôi màn hình (Split View)" };
+        mSplit.Click += (_, _) => ToggleSplitView_Click(this, new RoutedEventArgs());
+        menu.Items.Add(mSplit);
+
+        var mNotes = new System.Windows.Controls.MenuItem { Header = "📝  Ghi chú nhanh Scratchpad (Ctrl+Shift+M)" };
+        mNotes.Click += (_, _) => ToggleDrawer("notes");
+        menu.Items.Add(mNotes);
+
+        var mSideWeb = new System.Windows.Controls.MenuItem { Header = "🧩  Bảng Web phụ (ChatGPT / Dịch / Wiki)" };
+        mSideWeb.Click += (_, _) => ToggleDrawer("sideweb");
+        menu.Items.Add(mSideWeb);
+
+        var mPasswords = new System.Windows.Controls.MenuItem { Header = $"🔑  Kho Mật khẩu ({_passwordVault.Credentials.Count} mục)" };
+        mPasswords.Click += (_, _) => ToggleDrawer("passwords");
+        menu.Items.Add(mPasswords);
+
+        var mLibrary = new System.Windows.Controls.MenuItem { Header = "📚  Dấu trang & Lịch sử duyệt web" };
+        mLibrary.Click += (_, _) => ToggleDrawer("library");
+        menu.Items.Add(mLibrary);
+
+        var mLock = new System.Windows.Controls.MenuItem { Header = "🔐  Khóa PIN (Ctrl+Shift+L) / Boss Key (Alt+Shift+X)" };
+        mLock.Click += (_, _) => LockBrowserWithPin();
+        menu.Items.Add(mLock);
+
+        menu.Items.Add(new Separator());
+
+        var mCmd = new System.Windows.Controls.MenuItem { Header = "⌘  Tìm nhanh mọi lệnh (Ctrl+K)" };
         mCmd.Click += (_, _) => ShowCommandPalette();
         menu.Items.Add(mCmd);
+
+        var mSettings = new System.Windows.Controls.MenuItem { Header = "⚙  Cài đặt, AdBlock, YouTube & Cập nhật" };
+        mSettings.Click += (_, _) => ToggleDrawer("settings");
+        menu.Items.Add(mSettings);
 
         menu.PlacementTarget = ToolsHubBtn;
         menu.IsOpen = true;
@@ -2230,7 +2261,8 @@ public partial class MainWindow : Window
             };
             UpdateThemeQuickButtonVisual(mode);
 
-            SearchEngineBadgeBtn.Content = s.SearchEngine == "DuckDuckGo" ? "🦆 DDG" : "G Google";
+            SearchEngineBadgeBtn.Content = s.SearchEngine == "DuckDuckGo" ? "🦆" : "G";
+            SearchEngineBadgeBtn.ToolTip = $"Đang tìm bằng {s.SearchEngine} — Bấm để đổi nhanh Google ↔ DuckDuckGo";
             SettingSearchCombo.SelectedIndex = s.SearchEngine == "DuckDuckGo" ? 1 : 0;
 
             SettingSleepCombo.SelectedIndex = s.AutoSleepMinutes switch
@@ -2341,7 +2373,8 @@ public partial class MainWindow : Window
         {
             _storage.Settings.SearchEngine = eng;
             _storage.SaveSettings();
-            SearchEngineBadgeBtn.Content = eng == "DuckDuckGo" ? "🦆 DDG" : "G Google";
+            SearchEngineBadgeBtn.Content = eng == "DuckDuckGo" ? "🦆" : "G";
+            SearchEngineBadgeBtn.ToolTip = $"Đang tìm bằng {eng} — Bấm để đổi nhanh Google ↔ DuckDuckGo";
         }
     }
 
@@ -2871,7 +2904,8 @@ public partial class MainWindow : Window
         if (enable)
         {
             _preFullScreenState = WindowState;
-            SidebarCol.Width = new GridLength(0);
+            BookmarksBarRow.Height = new GridLength(0);
+            BookmarksBarBorder.Visibility = Visibility.Collapsed;
             WindowState = WindowState.Maximized;
             ShowToast("Đã bật Toàn màn hình (Bấm F11 để thoát)");
         }
@@ -2890,11 +2924,11 @@ public partial class MainWindow : Window
     {
         if (_isGuestMode)
         {
-            TopProfileNameText.Text = "Khách";
             TopAvatarCircle.Fill = new SolidColorBrush(Color.FromRgb(100, 116, 139));
             TopAvatarLetter.Text = "👤";
             TopAvatarLetter.Visibility = Visibility.Visible;
             TopAvatarImgCircle.Visibility = Visibility.Collapsed;
+            ProfileMenuBtn.ToolTip = "Đang ở Chế độ Khách — Bấm để đổi hồ sơ";
             UpdateWindowTitle();
             return;
         }
@@ -2903,7 +2937,7 @@ public partial class MainWindow : Window
         if (prof == null) return;
 
         ProfileManagerService.LoadAvatarImage(prof);
-        TopProfileNameText.Text = prof.Name;
+        ProfileMenuBtn.ToolTip = $"Hồ sơ: {prof.Name} — Bấm để đổi tài khoản";
         UpdateWindowTitle();
 
         try

@@ -2,7 +2,7 @@
 ; Automatically checks & installs .NET 10 Desktop Runtime if missing on target PC
 
 #define MyAppName "LiteBrowser"
-#define MyAppVersion "1.0.9"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "LiteBrowser Personal"
 #define MyAppExeName "LiteBrowser.exe"
 
