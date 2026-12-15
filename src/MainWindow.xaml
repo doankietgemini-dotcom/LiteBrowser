@@ -161,29 +161,53 @@
             </Grid>
         </Border>
 
-        <!-- ROW 2: Non-Intrusive Save Password Prompt Bar (Zero HWND overlap!) -->
-        <Border x:Name="SavePasswordBar"
-                Grid.Row="2"
-                Background="{DynamicResource LbToastBg}"
-                BorderBrush="{DynamicResource LbAccent}"
-                BorderThickness="0,0,0,1"
-                Padding="14,7"
-                Visibility="Collapsed">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="🔑 " FontSize="14" VerticalAlignment="Center" />
-                    <TextBlock x:Name="SavePasswordPromptText" Text="Lưu tài khoản &amp; mật khẩu cho trang này?" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource LbToastText}" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="✔ Lưu mật khẩu" Style="{StaticResource AccentPillBtn}" Padding="12,4" Margin="0,0,6,0" Click="ConfirmSavePassword_Click" />
-                    <Button Content="✕ Bỏ qua" Style="{StaticResource IconToolBtn}" Height="26" Padding="9,2" Click="DismissSavePassword_Click" />
-                </StackPanel>
-            </Grid>
-        </Border>
+        <!-- ROW 2: Non-Intrusive Prompt Bars (Save Password & Blocked Popup — Zero HWND overlap!) -->
+        <StackPanel Grid.Row="2">
+            <Border x:Name="SavePasswordBar"
+                    Background="{DynamicResource LbToastBg}"
+                    BorderBrush="{DynamicResource LbAccent}"
+                    BorderThickness="0,0,0,1"
+                    Padding="14,7"
+                    Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="🔑 " FontSize="14" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SavePasswordPromptText" Text="Lưu tài khoản &amp; mật khẩu cho trang này?" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource LbToastText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="✔ Lưu mật khẩu" Style="{StaticResource AccentPillBtn}" Padding="12,4" Margin="0,0,6,0" Click="ConfirmSavePassword_Click" />
+                        <Button Content="✕ Bỏ qua" Style="{StaticResource IconToolBtn}" Height="26" Padding="9,2" Click="DismissSavePassword_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border x:Name="PopupBlockedBar"
+                    Background="{DynamicResource LbToastBg}"
+                    BorderBrush="#D97706"
+                    BorderThickness="0,0,0,1"
+                    Padding="14,6"
+                    Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="🛡 " FontSize="14" VerticalAlignment="Center" />
+                        <TextBlock x:Name="PopupBlockedText" Text="Đã chặn cửa sổ popup quảng cáo" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource LbToastText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="↗ Mở 1 lần" Style="{StaticResource AccentPillBtn}" Background="#0284C7" Padding="10,4" Margin="0,0,6,0" Click="OpenBlockedPopupOnce_Click" />
+                        <Button Content="✔ Luôn cho phép trang này" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorder}" Height="26" Padding="9,2" Margin="0,0,6,0" Click="AllowPopupsForCurrentSite_Click" />
+                        <Button Content="✕" Style="{StaticResource IconToolBtn}" Height="26" MinWidth="26" Padding="4,0" Click="DismissPopupBar_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
 
         <!-- ROW 3: Main Browser Workspace (Vertical Sidebar + Framed Web Canvas + Sliding Drawer) -->
         <Grid x:Name="WorkspaceGrid" Grid.Row="3">
@@ -783,6 +807,7 @@
                             <Border Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
                                 <StackPanel>
                                     <CheckBox x:Name="SettingAdBlockChk" Content="Chặn quảng cáo &amp; tracker tầng Network" Foreground="{DynamicResource LbTextPrimary}" Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed" />
+                                    <CheckBox x:Name="SettingPopupBlockerChk" Content="Chặn Popup 3 lớp &amp; chống lớp phủ cướp click trên web phim" Foreground="{DynamicResource LbTextPrimary}" Margin="0,5,0,0" Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed" />
                                     <CheckBox x:Name="SettingCleanUrlChk" Content="Tự cắt đuôi theo dõi (fbclid, utm_*, si)" Foreground="{DynamicResource LbTextPrimary}" Margin="0,5" Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed" />
                                     <TextBlock x:Name="AdBlockStatsLabel" Text="Đang nạp: 0 domain" FontSize="11.5" Foreground="{DynamicResource LbTextSecondary}" Margin="0,2,0,6" />
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">

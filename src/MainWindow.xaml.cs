@@ -54,12 +54,14 @@ public partial class MainWindow : FluentWindow
     private bool _isPinLocked;
     private bool _vaultPinUnlockedThisSession;
     private (string Url, string Domain, string Username, string Password)? _pendingSaveCredential;
+    private (string PopupUrl, string SourceDomain, bool IsIncognito, string SpaceId)? _lastBlockedPopup;
     private readonly Dictionary<string, bool> _preLockMuteStates = new();
 
     private WebView2? _sidePanelWebView;
     private TrayIconHelper? _trayHelper;
     private readonly DispatcherTimer _maintenanceTimer;
     private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _popupBarTimer;
     private readonly DispatcherTimer _notesSaveDebounce;
 
     public MainWindow(BrowserProfile? activeProfile = null, bool isGuest = false)
@@ -78,6 +80,13 @@ public partial class MainWindow : FluentWindow
         {
             _toastTimer.Stop();
             ToastBar.Visibility = Visibility.Collapsed;
+        };
+
+        _popupBarTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7.0) };
+        _popupBarTimer.Tick += (_, _) =>
+        {
+            _popupBarTimer.Stop();
+            PopupBlockedBar.Visibility = Visibility.Collapsed;
         };
 
         _notesSaveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -406,17 +415,31 @@ public partial class MainWindow : FluentWindow
                 }
             };
 
-            // Intercept target="_blank" & popups cleanly inside our browser
+            // Intercept target="_blank" & 3-Layer Strict Popup Blocker
             core.NewWindowRequested += (_, args) =>
             {
                 args.Handled = true;
                 var targetUri = args.Uri;
                 if (string.IsNullOrWhiteSpace(targetUri)) return;
 
-                // Block ad-domain popups automatically!
-                if (_storage.Settings.AdBlockEnabled && _adBlock.ShouldBlock(targetUri, core.Source))
+                var pageUri = core.Source ?? tab.Url;
+
+                // Hard-block known ad/tracker domains silently
+                if (_storage.Settings.AdBlockEnabled && _adBlock.ShouldBlock(targetUri, pageUri))
                 {
-                    Dispatcher.InvokeAsync(() => ShowToast("🛡 Đã chặn cửa sổ popup quảng cáo!"));
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        tab.BlockedAdsCount++;
+                        if (tab == _activeTab) UpdateAdBlockBadge();
+                        ShowToast("🛡 Đã chặn cửa sổ popup quảng cáo!");
+                    });
+                    return;
+                }
+
+                // Strict Popup Blocker (blocks unrequested or cross-domain popups on movie/streaming sites)
+                if (ShouldBlockPopupWindow(targetUri, pageUri, args.IsUserInitiated))
+                {
+                    Dispatcher.InvokeAsync(() => ShowPopupBlockedNotice(targetUri, pageUri, tab));
                     return;
                 }
 
@@ -675,6 +698,20 @@ public partial class MainWindow : FluentWindow
                             var searchUrl = UrlHelper.NormalizeInputToUrl(txt!, _storage.Settings.SearchEngine);
                             CreateAndSelectTab(searchUrl, isIncognito: tab.IsIncognito, spaceId: tab.SpaceId);
                         }
+                    }
+                    else if (type == "popupBlocked" && doc.RootElement.TryGetProperty("url", out var pbProp))
+                    {
+                        var blockedUrl = pbProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(blockedUrl))
+                        {
+                            ShowPopupBlockedNotice(blockedUrl!, core.Source ?? tab.Url, tab);
+                        }
+                    }
+                    else if (type == "clickjackBlocked")
+                    {
+                        tab.BlockedAdsCount++;
+                        if (tab == _activeTab) UpdateAdBlockBadge();
+                        ShowToast("🛡 Đã vô hiệu hóa lớp phủ tàng hình cướp click — hãy bấm Play lại!");
                     }
                 }
                 catch { }
@@ -1717,6 +1754,18 @@ public partial class MainWindow : FluentWindow
         };
         mTop.Click += (_, _) => ToggleAlwaysOnTop_Click(this, new RoutedEventArgs());
         grpUi.Items.Add(mTop);
+
+        if (!string.IsNullOrEmpty(curDomain))
+        {
+            bool isAllowed = _storage.Settings.PopupAllowedDomains.Contains(curDomain);
+            var mPopSite = new System.Windows.Controls.MenuItem
+            {
+                Header = isAllowed ? $"🔓 Đang cho phép Popup trên {curDomain} (Bấm để chặn lại)" : $"🛡 Đang chặn Popup trên {curDomain} (Bấm để cho phép)",
+                IsChecked = !isAllowed
+            };
+            mPopSite.Click += async (_, _) => await TogglePopupWhitelistForDomainAsync(curDomain);
+            grpUi.Items.Add(mPopSite);
+        }
         menu.Items.Add(grpUi);
 
         // ── TÌM LỆNH NHANH ─────────────────────────────────────────────────────
@@ -2190,6 +2239,7 @@ public partial class MainWindow : FluentWindow
             SettingRestoreSessionChk.IsChecked = s.RestoreSessionOnStartup;
             SettingBlockBgAutoplayChk.IsChecked = s.BlockBackgroundAutoplay;
             SettingAdBlockChk.IsChecked = s.AdBlockEnabled;
+            SettingPopupBlockerChk.IsChecked = s.PopupBlockerEnabled;
             SettingCleanUrlChk.IsChecked = s.CleanTrackingUrls;
             SettingSponsorBlockChk.IsChecked = s.SponsorBlockEnabled;
             SettingDislikeChk.IsChecked = s.ReturnYouTubeDislikeEnabled;
@@ -2303,6 +2353,7 @@ public partial class MainWindow : FluentWindow
         s.RestoreSessionOnStartup = SettingRestoreSessionChk.IsChecked == true;
         s.BlockBackgroundAutoplay = SettingBlockBgAutoplayChk.IsChecked == true;
         s.AdBlockEnabled = SettingAdBlockChk.IsChecked == true;
+        s.PopupBlockerEnabled = SettingPopupBlockerChk.IsChecked == true;
         s.CleanTrackingUrls = SettingCleanUrlChk.IsChecked == true;
         s.SponsorBlockEnabled = SettingSponsorBlockChk.IsChecked == true;
         s.ReturnYouTubeDislikeEnabled = SettingDislikeChk.IsChecked == true;
@@ -3273,6 +3324,130 @@ public partial class MainWindow : FluentWindow
 
         ShowToast("❌ Mã PIN chưa đúng — không thể xem mật khẩu.");
         return false;
+    }
+
+    // =========================================================================
+    // 3-LAYER STRICT POPUP BLOCKER & WHITELIST HELPERS
+    // =========================================================================
+
+    private bool ShouldBlockPopupWindow(string targetUri, string currentPageUri, bool isUserInitiated)
+    {
+        if (!_storage.Settings.PopupBlockerEnabled) return false;
+
+        var srcDomain = UrlHelper.ExtractDomain(currentPageUri);
+        var dstDomain = UrlHelper.ExtractDomain(targetUri);
+
+        // 1. User explicitly whitelisted popups on this site
+        if (!string.IsNullOrEmpty(srcDomain) && _storage.Settings.PopupAllowedDomains.Contains(srcDomain))
+            return false;
+
+        // 2. Trusted OAuth / Login / Payment popups are always allowed so sign-ins never break
+        if (targetUri.Contains("accounts.google.com", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("login.microsoftonline.com", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("appleid.apple.com", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("oauth", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("auth0.com", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("paypal.com", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("vnpayment.vn", StringComparison.OrdinalIgnoreCase) ||
+            targetUri.Contains("momo.vn", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // 3. Script-triggered popup without genuine user click -> ALWAYS BLOCK
+        if (!isUserInitiated)
+            return true;
+
+        // 4. Same-site navigation (e.g. clicking an episode/post on the same website) -> allow
+        if (!string.IsNullOrEmpty(srcDomain) && !string.IsNullOrEmpty(dstDomain) &&
+            string.Equals(GetRootDomainSimple(srcDomain), GetRootDomainSimple(dstDomain), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // 5. Known safe hub sites (Google, GitHub, Facebook, YouTube, ChatGPT...) -> allow user-initiated external links
+        if (ScriptInjectorService.IsSafePopupHub(srcDomain))
+            return false;
+
+        // 6. Cross-domain popup from any streaming/movie/random website -> BLOCK & show 1-click Allow banner!
+        return true;
+    }
+
+    private void ShowPopupBlockedNotice(string blockedUrl, string pageUrl, BrowserTabItem tab)
+    {
+        tab.BlockedAdsCount++;
+        if (tab == _activeTab) UpdateAdBlockBadge();
+
+        var srcDomain = UrlHelper.ExtractDomain(pageUrl);
+        var dstDomain = UrlHelper.ExtractDomain(blockedUrl);
+        _lastBlockedPopup = (blockedUrl, srcDomain, tab.IsIncognito, tab.SpaceId);
+
+        PopupBlockedText.Text = string.IsNullOrEmpty(dstDomain)
+            ? $"Đã chặn popup tự bật từ {srcDomain}"
+            : $"Đã chặn popup nhảy sang \"{dstDomain}\" (từ {srcDomain})";
+        PopupBlockedBar.Visibility = Visibility.Visible;
+
+        _popupBarTimer.Stop();
+        _popupBarTimer.Start();
+    }
+
+    private void OpenBlockedPopupOnce_Click(object sender, RoutedEventArgs e)
+    {
+        _popupBarTimer.Stop();
+        PopupBlockedBar.Visibility = Visibility.Collapsed;
+        if (_lastBlockedPopup is { } p)
+        {
+            CreateAndSelectTab(p.PopupUrl, isIncognito: p.IsIncognito, spaceId: p.SpaceId, selectImmediately: true);
+            _lastBlockedPopup = null;
+        }
+    }
+
+    private async void AllowPopupsForCurrentSite_Click(object sender, RoutedEventArgs e)
+    {
+        _popupBarTimer.Stop();
+        PopupBlockedBar.Visibility = Visibility.Collapsed;
+        if (_lastBlockedPopup is { } p && !string.IsNullOrEmpty(p.SourceDomain))
+        {
+            _storage.Settings.PopupAllowedDomains.Add(p.SourceDomain);
+            _storage.SaveSettings();
+            if (_activeTab?.WebView != null)
+            {
+                await _scripts.ApplyPageEnhancementsAsync(_activeTab.WebView, _storage.Settings, _storage.UserScripts, _activeTab.VideoSpeed, false, _activeTab.VolumeBoostPercent);
+            }
+            CreateAndSelectTab(p.PopupUrl, isIncognito: p.IsIncognito, spaceId: p.SpaceId, selectImmediately: true);
+            ShowToast($"✔ Đã cho phép Popup trên {p.SourceDomain} (có thể bật chặn lại trong ✨ Công cụ).");
+            _lastBlockedPopup = null;
+        }
+    }
+
+    private void DismissPopupBar_Click(object sender, RoutedEventArgs e)
+    {
+        _popupBarTimer.Stop();
+        PopupBlockedBar.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task TogglePopupWhitelistForDomainAsync(string domain)
+    {
+        if (_storage.Settings.PopupAllowedDomains.Contains(domain))
+        {
+            _storage.Settings.PopupAllowedDomains.Remove(domain);
+            ShowToast($"🛡 Đã BẬT lại Chặn Popup 3 lớp trên {domain}!");
+        }
+        else
+        {
+            _storage.Settings.PopupAllowedDomains.Add(domain);
+            ShowToast($"🔓 Đã cho phép Popup trên {domain}.");
+        }
+        _storage.SaveSettings();
+        if (_activeTab?.WebView != null)
+        {
+            await _scripts.ApplyPageEnhancementsAsync(_activeTab.WebView, _storage.Settings, _storage.UserScripts, _activeTab.VideoSpeed, false, _activeTab.VolumeBoostPercent);
+        }
+    }
+
+    private static string GetRootDomainSimple(string host)
+    {
+        var parts = host.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length <= 2) return host;
+        if (parts.Length >= 3 && parts[^1].Length == 2 && parts[^2].Length <= 3)
+            return $"{parts[^3]}.{parts[^2]}.{parts[^1]}";
+        return $"{parts[^2]}.{parts[^1]}";
     }
 
     // =========================================================================

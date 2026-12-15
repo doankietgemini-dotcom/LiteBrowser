@@ -163,6 +163,7 @@ public class StorageService
         AutoSleepMinutes = 5,
         RestoreSessionOnStartup = true,
         AdBlockEnabled = true,
+        PopupBlockerEnabled = true,
         CleanTrackingUrls = true,
         BlockBackgroundAutoplay = true,
         SponsorBlockEnabled = true,

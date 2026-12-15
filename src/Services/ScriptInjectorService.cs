@@ -257,7 +257,93 @@ public class ScriptInjectorService
     }, true);
     document.addEventListener('scroll', hideSelBar, true);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSelBar(); }, true);
+
+    // 5. Anti-Popup & Anti-Clickjacking Shield (Anti-AdBlock-safe: never removes DOM / never uses display:none)
+    const isAuthOrSameHost = (rawUrl) => {
+        if (!rawUrl || rawUrl === 'about:blank') return false;
+        try {
+            const u = new URL(rawUrl, location.href);
+            if (u.hostname === location.hostname) return true;
+            const curParts = location.hostname.split('.').slice(-2).join('.');
+            const dstParts = u.hostname.split('.').slice(-2).join('.');
+            if (curParts === dstParts) return true;
+            if (/(accounts\.google|login\.microsoftonline|appleid\.apple|oauth|auth0|paypal\.com|vnpayment|momo\.vn)/i.test(u.href)) return true;
+            return false;
+        } catch { return false; }
+    };
+
+    const origOpen = window.open;
+    window.open = function(url, target, features) {
+        if (window.__lbPopupShieldActive === true && !isAuthOrSameHost(url)) {
+            try {
+                const abs = url ? new URL(url, location.href).href : '';
+                if (abs) {
+                    window.chrome?.webview?.postMessage(JSON.stringify({ type: 'popupBlocked', url: abs }));
+                }
+            } catch {}
+            // Return harmless dummy proxy so Anti-AdBlock scripts think popup succeeded!
+            return { closed: false, focus: () => {}, blur: () => {}, close: () => {}, location: {}, document: { write: () => {}, close: () => {} } };
+        }
+        return origOpen.apply(this, arguments);
+    };
+
+    // Neutralize invisible transparent clickjacking overlays covering video players or screen
+    const neutralizeIfClickjack = (el) => {
+        if (!el || el === document.body || el === document.documentElement) return false;
+        if (el.tagName === 'VIDEO' || el.tagName === 'IFRAME' || el.closest?.('#__lb_sel_host')) return false;
+        try {
+            const st = getComputedStyle(el);
+            if (st.position !== 'fixed' && st.position !== 'absolute') return false;
+            const z = parseInt(st.zIndex, 10);
+            const r = el.getBoundingClientRect();
+            const coversBigArea = (r.width >= window.innerWidth * 0.35 && r.height >= window.innerHeight * 0.35) ||
+                                  (r.width >= 300 && r.height >= 200 && z >= 999);
+            if (!coversBigArea) return false;
+
+            const isTransparent = parseFloat(st.opacity) <= 0.05 ||
+                (st.backgroundColor === 'rgba(0, 0, 0, 0)' && st.backgroundImage === 'none' && (el.innerText || '').trim().length === 0 && !el.querySelector('video, img, input, button'));
+            if (!isTransparent) return false;
+
+            // Only disable pointer-events (keep height & display intact so Anti-AdBlock doesn't trigger!)
+            el.style.pointerEvents = 'none';
+            return true;
+        } catch { return false; }
+    };
+
+    document.addEventListener('pointerdown', (e) => {
+        if (window.__lbPopupShieldActive !== true) return;
+        let cur = e.target;
+        for (let i = 0; i < 4 && cur; i++) {
+            if (neutralizeIfClickjack(cur)) {
+                e.preventDefault();
+                e.stopPropagation();
+                window.chrome?.webview?.postMessage(JSON.stringify({ type: 'clickjackBlocked' }));
+                return;
+            }
+            cur = cur.parentElement;
+        }
+    }, true);
 })();";
+
+    public static readonly HashSet<string> SafePopupHubDomains = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "google.com", "duckduckgo.com", "bing.com", "github.com", "chatgpt.com", "claude.ai",
+        "facebook.com", "messenger.com", "youtube.com", "wikipedia.org", "reddit.com",
+        "stackoverflow.com", "notion.so", "discord.com", "zalo.me", "shopee.vn", "lazada.vn",
+        "tiki.vn", "vnexpress.net", "dantri.com.vn", "tuoitre.vn"
+    };
+
+    public static bool IsSafePopupHub(string? domain)
+    {
+        if (string.IsNullOrEmpty(domain)) return false;
+        foreach (var safe in SafePopupHubDomains)
+        {
+            if (domain.Equals(safe, StringComparison.OrdinalIgnoreCase) ||
+                domain.EndsWith("." + safe, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public async Task ApplyPageEnhancementsAsync(
         WebView2 webView,
@@ -271,6 +357,16 @@ public class ScriptInjectorService
         var url = webView.Source?.AbsoluteUri ?? webView.CoreWebView2.Source ?? "";
         var domain = UrlHelper.ExtractDomain(url);
         if (string.IsNullOrEmpty(domain)) return;
+
+        // 0. Sync Strict Popup & Anti-Clickjacking Shield state for this site
+        bool shieldActive = settings.PopupBlockerEnabled
+                            && !settings.PopupAllowedDomains.Contains(domain)
+                            && !IsSafePopupHub(domain);
+        try
+        {
+            await webView.CoreWebView2.ExecuteScriptAsync($"window.__lbPopupShieldActive = {(shieldActive ? "true" : "false")};");
+        }
+        catch { }
 
         // 1. Force Dark Web (per-domain override aware)
         bool shouldDark = ShouldApplyForceDark(domain, settings);
