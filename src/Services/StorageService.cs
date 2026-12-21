@@ -27,9 +27,15 @@ public class StorageService
     {
         PortablePaths.EnsureDirectories();
         Settings = ReadJsonOrDefault(PortablePaths.SettingsFile, CreateDefaultSettings);
-        if (string.IsNullOrWhiteSpace(Settings.DownloadsDirectory))
+        var legacyDl = PortablePaths.LegacyPortableDownloadsDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(Settings.DownloadsDirectory) ||
+            string.Equals(
+                Settings.DownloadsDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                legacyDl,
+                StringComparison.OrdinalIgnoreCase))
         {
             Settings.DownloadsDirectory = PortablePaths.DefaultDownloadsDir;
+            SaveSettings();
         }
         Directory.CreateDirectory(Settings.DownloadsDirectory);
 

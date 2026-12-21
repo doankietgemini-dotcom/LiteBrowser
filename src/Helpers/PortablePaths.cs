@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace LiteBrowser.Helpers;
 
@@ -9,6 +10,7 @@ public static class PortablePaths
     public static string DataDir { get; }
     public static string ProfilesRootDir { get; }
     public static string ToolsDir { get; }
+    public static string LegacyPortableDownloadsDir { get; }
     public static string DefaultDownloadsDir { get; }
 
     // Shared across all profiles
@@ -38,10 +40,44 @@ public static class PortablePaths
         DataDir = Path.Combine(RootDir, "Data");
         ProfilesRootDir = Path.Combine(DataDir, "Profiles");
         ToolsDir = Path.Combine(DataDir, "Tools");
-        DefaultDownloadsDir = Path.Combine(DataDir, "Downloads");
+        LegacyPortableDownloadsDir = Path.Combine(DataDir, "Downloads");
+        DefaultDownloadsDir = ResolveSystemDownloadsDir();
         ActiveProfileDir = DataDir; // Default profile uses existing DataDir (preserves existing logins!)
 
         EnsureDirectories();
+    }
+
+    private static readonly Guid FolderIdDownloads = new("374DE290-123F-4565-9164-39C4925E467B");
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+
+    private static string ResolveSystemDownloadsDir()
+    {
+        try
+        {
+            var guid = FolderIdDownloads;
+            if (SHGetKnownFolderPath(ref guid, 0, IntPtr.Zero, out var ptr) == 0 && ptr != IntPtr.Zero)
+            {
+                try
+                {
+                    var path = Marshal.PtrToStringUni(ptr);
+                    if (!string.IsNullOrWhiteSpace(path))
+                        return path;
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(ptr);
+                }
+            }
+        }
+        catch { }
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(userProfile))
+            return Path.Combine(userProfile, "Downloads");
+
+        return LegacyPortableDownloadsDir;
     }
 
     public static string GetProfileDirectory(string profileId)

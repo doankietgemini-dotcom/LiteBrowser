@@ -515,7 +515,7 @@ public partial class MainWindow : Window
                 });
             };
 
-            // Native Download integration -> routes directly into Portable Data\Downloads Drawer!
+            // Native Download integration -> routes directly into system Downloads folder & Downloads Drawer!
             core.DownloadStarting += (_, args) =>
             {
                 args.Handled = true;
@@ -2101,7 +2101,7 @@ public partial class MainWindow : Window
             new PaletteEntry { Icon = "🌐", Title = "Dịch nhanh đoạn văn bản đang bôi đen", Subtitle = "Dịch ngay tại chỗ không cần mở tab mới", Category = "Tiện ích", Execute = () => QuickTranslate_Click(this, new RoutedEventArgs()) },
             new PaletteEntry { Icon = "📸", Title = "Chụp ảnh vùng đang xem → Copy vào Clipboard", Subtitle = "Phím tắt: Ctrl+Shift+S", Category = "Chụp & Xuất", Execute = async () => await RunScreenshotAsync(false) },
             new PaletteEntry { Icon = "📜", Title = "Chụp ảnh Toàn trang dài (Full Page PNG)", Subtitle = "Lưu toàn bộ chiều dài trang web vào Downloads", Category = "Chụp & Xuất", Execute = async () => await RunScreenshotAsync(true) },
-            new PaletteEntry { Icon = "📄", Title = "Xuất trang web hiện tại ra PDF (Khổ A4 đầy đủ)", Subtitle = "Tự nạp ảnh lazy-load & lưu PDF vào Downloads trên ổ D", Category = "Chụp & Xuất", Execute = async () => await RunExportPdfAsync() },
+            new PaletteEntry { Icon = "📄", Title = "Xuất trang web hiện tại ra PDF (Khổ A4 đầy đủ)", Subtitle = "Tự nạp ảnh lazy-load & lưu PDF vào thư mục Downloads của máy", Category = "Chụp & Xuất", Execute = async () => await RunExportPdfAsync() },
             new PaletteEntry { Icon = "☀", Title = "Giao diện: Chuyển sang Nền Sáng (Trắng)", Subtitle = "Nền trắng sáng sạch sẽ mặc định", Category = "Giao diện", Execute = () => SetAppThemeMode("Light") },
             new PaletteEntry { Icon = "🌙", Title = "Giao diện: Chuyển sang Nền Tối (Dark Mode)", Subtitle = "Nền tối dịu mắt ban đêm", Category = "Giao diện", Execute = () => SetAppThemeMode("Dark") },
             new PaletteEntry { Icon = "💻", Title = "Giao diện: Tự động theo hệ thống Windows", Subtitle = "Tự đổi Sáng/Tối theo cài đặt Windows", Category = "Giao diện", Execute = () => SetAppThemeMode("System") },

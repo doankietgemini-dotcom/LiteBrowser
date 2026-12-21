@@ -2,7 +2,7 @@
 ; Automatically checks & installs .NET 10 Desktop Runtime if missing on target PC
 
 #define MyAppName "Velok"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "Velok Browser"
 #define MyAppExeName "LiteBrowser.exe"
 
