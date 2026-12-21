@@ -125,6 +125,39 @@ public class PasswordVaultService
     }
 
     /// <summary>
+    /// Generates a cryptographically strong password guaranteed to contain uppercase, lowercase, digits, and symbols.
+    /// </summary>
+    public static string GenerateStrongPassword(int length = 16)
+    {
+        length = Math.Clamp(length, 12, 32);
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@#$%^&*-_+=?";
+        const string all = upper + lower + digits + symbols;
+
+        var chars = new char[length];
+        chars[0] = upper[RandomNumberGenerator.GetInt32(upper.Length)];
+        chars[1] = lower[RandomNumberGenerator.GetInt32(lower.Length)];
+        chars[2] = digits[RandomNumberGenerator.GetInt32(digits.Length)];
+        chars[3] = symbols[RandomNumberGenerator.GetInt32(symbols.Length)];
+
+        for (int i = 4; i < length; i++)
+        {
+            chars[i] = all[RandomNumberGenerator.GetInt32(all.Length)];
+        }
+
+        // Cryptographic Fisher-Yates shuffle
+        for (int i = length - 1; i > 0; i--)
+        {
+            int j = RandomNumberGenerator.GetInt32(i + 1);
+            (chars[i], chars[j]) = (chars[j], chars[i]);
+        }
+
+        return new string(chars);
+    }
+
+    /// <summary>
     /// Imports standard Chrome / Edge exported passwords CSV (name,url,username,password,note).
     /// </summary>
     public (int Added, int Updated, string Message) ImportFromChromeCsv(string csvFilePath)

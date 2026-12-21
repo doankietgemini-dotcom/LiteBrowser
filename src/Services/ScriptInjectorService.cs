@@ -1177,9 +1177,7 @@ public class ScriptInjectorService
         return;
     }}
 
-    if (!incomingItems || incomingItems.length === 0) return;
-
-    let creds = incomingItems;
+    let creds = incomingItems || [];
     let isDark = incomingDark;
     let activeInput = null;
     let dropdownHost = null;
@@ -1231,15 +1229,24 @@ public class ScriptInjectorService
     const getVisiblePasswordInputs = (scope) =>
         Array.from((scope || document).querySelectorAll('input[type=""password""]')).filter(isElemVisible);
 
+    const isSignupUrl = () => /(register|signup|sign-up|create.?account|dang-ky|dangky|reset|change.?pass|doi.?mat.?khau)/i.test(location.pathname + location.search);
+
+    const isNewPasswordField = (el) => {{
+        if (!el || el.tagName !== 'INPUT' || !isElemVisible(el)) return false;
+        if ((el.type || '').toLowerCase() !== 'password') return false;
+        const ac = (el.autocomplete || '').toLowerCase();
+        if (ac === 'new-password') return true;
+        const sig = getSig(el);
+        if (/(new.?pass|confirm|repeat|retype|nhập lại|mật khẩu mới)/i.test(sig)) return true;
+        const scope = el.form || el.closest('[role=""dialog""], main, section, form') || document;
+        if (getVisiblePasswordInputs(scope).length >= 2) return true;
+        return isSignupUrl();
+    }};
+
     const isLoginField = (el) => {{
         if (!el || el.tagName !== 'INPUT' || !isElemVisible(el) || isExcludedInput(el)) return false;
         const t = (el.type || 'text').toLowerCase();
-        if (t === 'password') {{
-            const ac = (el.autocomplete || '').toLowerCase();
-            const allPw = getVisiblePasswordInputs(el.form || document);
-            if (ac === 'new-password' && allPw.length >= 2) return false;
-            return true;
-        }}
+        if (t === 'password') return true;
         if (t !== 'text' && t !== 'email' && t !== 'tel' && t !== 'username') return false;
 
         // If inside a form/page with a visible password input, check if this is the username/email input
@@ -1305,6 +1312,12 @@ public class ScriptInjectorService
         window.__lbLastTargetInput = activeInput || badgeInput || null;
         hideDropdown();
         try {{
+            if (item.__gen) {{
+                window.chrome?.webview?.postMessage(JSON.stringify({{
+                    type: 'requestStrongPasswordGenerate'
+                }}));
+                return;
+            }}
             window.chrome?.webview?.postMessage(JSON.stringify({{
                 type: 'requestCredentialFill',
                 username: item.u,
@@ -1414,6 +1427,19 @@ public class ScriptInjectorService
         const pillBg = isDark ? '#4F46E5' : '#4F46E5';
 
         const rowsHtml = visibleItems.map((it, i) => {{
+            if (it.__gen) {{
+                const selClass = i === selectedIdx ? 'item sel' : 'item';
+                return `
+                    <button class=""${{selClass}}"" data-idx=""${{i}}"" type=""button"">
+                        <div class=""av"" style=""background:#059669;color:#FFFFFF;"">✨</div>
+                        <div class=""meta"">
+                            <div class=""user"">${{escHtml(it.u)}}</div>
+                            <div class=""sub"">${{escHtml(it.d)}}</div>
+                        </div>
+                        <div class=""pill"" style=""background:#059669;"">Tạo</div>
+                    </button>
+                `;
+            }}
             const initial = (it.u || '?').trim().charAt(0).toUpperCase() || '?';
             const sub = it.n ? `${{it.n}} · ${{it.d}}` : it.d;
             const selClass = i === selectedIdx ? 'item sel' : 'item';
@@ -1517,7 +1543,7 @@ public class ScriptInjectorService
     }};
 
     const showDropdownFor = (el, filterByTyped = false) => {{
-        if (!creds || creds.length === 0 || !el || !isElemVisible(el)) {{
+        if (!el || !isElemVisible(el)) {{
             hideDropdown();
             return;
         }}
@@ -1525,10 +1551,23 @@ public class ScriptInjectorService
 
         activeInput = el;
         const isPw = (el.type || '').toLowerCase() === 'password';
+        const isNewPw = isNewPasswordField(el);
         const typed = (!isPw && filterByTyped) ? (el.value || '').trim().toLowerCase() : '';
-        visibleItems = typed
-            ? creds.filter(c => (c.u || '').toLowerCase().includes(typed) || (c.n || '').toLowerCase().includes(typed))
-            : creds.slice();
+
+        visibleItems = (creds || []).length > 0
+            ? (typed
+                ? creds.filter(c => (c.u || '').toLowerCase().includes(typed) || (c.n || '').toLowerCase().includes(typed))
+                : creds.slice())
+            : [];
+
+        if (isNewPw) {{
+            visibleItems.unshift({{
+                __gen: true,
+                u: 'Tạo mật khẩu mạnh (16 ký tự)',
+                d: 'Tự điền mật khẩu & gợi ý lưu vào Kho DPAPI',
+                n: ''
+            }});
+        }}
 
         if (visibleItems.length === 0) {{
             hideDropdown();
@@ -1546,7 +1585,7 @@ public class ScriptInjectorService
         isDropdownOpen = true;
         renderDropdownContent();
         positionDropdown();
-        showBadgeFor(el);
+        if ((creds || []).length > 0) showBadgeFor(el);
     }};
 
     const scanForLoginForms = (allowAutoOpen) => {{
@@ -1659,6 +1698,81 @@ public class ScriptInjectorService
             await webView.CoreWebView2.ExecuteScriptAsync(js);
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Fills a freshly generated strong password into the focused signup/new-password field
+    /// (and matching confirm-password field if present), returning any detected username on the form.
+    /// </summary>
+    public async Task<(bool Filled, string DetectedUsername)> FillGeneratedPasswordAsync(WebView2? webView, string password)
+    {
+        if (webView?.CoreWebView2 == null) return (false, "");
+        var passJson = JsonSerializer.Serialize(password ?? "");
+
+        var js = $@"
+(() => {{
+    const passVal = {passJson};
+    const setNativeVal = (el, val) => {{
+        const prev = el.value;
+        el.dispatchEvent(new Event('focus', {{ bubbles: true }}));
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(el, val);
+        else el.value = val;
+        if (el._valueTracker) el._valueTracker.setValue(prev === val ? '' : prev);
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+    }};
+    const isVis = (el) => el && el.isConnected && !el.disabled && !el.readOnly && el.getBoundingClientRect().width > 0;
+    const target = window.__lbLastTargetInput && isVis(window.__lbLastTargetInput) ? window.__lbLastTargetInput : null;
+    window.__lbLastTargetInput = null;
+
+    const scope = (target && (target.form || target.closest('[role=""dialog""], main, section, form'))) || document;
+    const pwInputs = Array.from(scope.querySelectorAll('input[type=""password""]')).filter(isVis);
+    if (pwInputs.length === 0 && target) pwInputs.push(target);
+    if (pwInputs.length === 0) return JSON.stringify({{ filled: false, user: '' }});
+
+    // Fill focused new-password field and any confirm-password field (skip 'current-password' on change-password pages)
+    let count = 0;
+    for (const pw of pwInputs) {{
+        const ac = (pw.autocomplete || '').toLowerCase();
+        const sig = ((pw.name || '') + ' ' + (pw.id || '') + ' ' + (pw.placeholder || '')).toLowerCase();
+        if (pw !== target && (ac === 'current-password' || /(current|old|hiện tại|mật khẩu cũ)/i.test(sig))) continue;
+        setNativeVal(pw, passVal);
+        count++;
+    }}
+    if (count === 0 && target) {{
+        setNativeVal(target, passVal);
+        count = 1;
+    }}
+
+    // Detect username/email already entered on the form
+    const textInputs = Array.from(scope.querySelectorAll('input')).filter(el => {{
+        if (!isVis(el) || pwInputs.includes(el)) return false;
+        const t = (el.type || 'text').toLowerCase();
+        return (t === 'email' || t === 'text' || t === 'tel' || t === 'username') && (el.value || '').trim().length >= 3;
+    }});
+    const userEl = textInputs.find(el => {{
+        const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
+        return /(user|email|mail|login|phone|account|sdt|tài khoản)/i.test(sig);
+    }}) || textInputs[0] || null;
+
+    return JSON.stringify({{ filled: count > 0, user: userEl ? userEl.value.trim() : '' }});
+}})();";
+
+        try
+        {
+            var raw = await webView.CoreWebView2.ExecuteScriptAsync(js);
+            var inner = JsonSerializer.Deserialize<string>(raw);
+            if (!string.IsNullOrWhiteSpace(inner))
+            {
+                using var doc = JsonDocument.Parse(inner);
+                bool filled = doc.RootElement.TryGetProperty("filled", out var f) && f.GetBoolean();
+                string user = doc.RootElement.TryGetProperty("user", out var u) ? (u.GetString() ?? "") : "";
+                return (filled, user);
+            }
+        }
+        catch { }
+        return (false, "");
     }
 
     public async Task<bool> AutofillCredentialAsync(WebView2? webView, string username, string password, bool onlyIfEmpty = false)

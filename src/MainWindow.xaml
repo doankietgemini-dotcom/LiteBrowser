@@ -11,7 +11,15 @@
         Background="{DynamicResource LbBgBase}"
         Foreground="{DynamicResource LbTextPrimary}"
         PreviewKeyDown="MainWindow_PreviewKeyDown">
-    <Grid Background="{DynamicResource LbBgBase}">
+    <WindowChrome.WindowChrome>
+        <WindowChrome x:Name="MainWindowChrome"
+                      CaptionHeight="40"
+                      CornerRadius="0"
+                      GlassFrameThickness="0"
+                      ResizeBorderThickness="6"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Grid x:Name="RootGrid" Background="{DynamicResource LbBgBase}">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TabStripRow" Height="40" />
             <RowDefinition x:Name="ToolbarRow" Height="46" />
@@ -21,8 +29,8 @@
             <RowDefinition x:Name="ToastRow" Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ROW 0: Chrome-Style Horizontal Tab Strip -->
-        <Border x:Name="TabStripBorder" Grid.Row="0" Background="{DynamicResource LbBgTitleBar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,5,10,0">
+        <!-- ROW 0: Chrome-Style Merged Custom Titlebar + Horizontal Tab Strip -->
+        <Border x:Name="TabStripBorder" Grid.Row="0" Background="{DynamicResource LbBgTitleBar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,4,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -36,6 +44,7 @@
                         Style="{StaticResource ChromeCircleBtn}"
                         Width="30" Height="30"
                         Margin="0,0,6,3"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
                         Click="SpacesDropdownBtn_Click"
                         ToolTip="Chuyển Không gian (Cá nhân / Việc / Học) hoặc tìm tab nhanh (Ctrl+K)">
                     <Viewbox Width="15" Height="15">
@@ -57,8 +66,15 @@
                              Grid.Column="0"
                              Background="Transparent"
                              BorderThickness="0"
+                             WindowChrome.IsHitTestVisibleInChrome="True"
+                             AllowDrop="True"
                              ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                              ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                             PreviewMouseWheel="TabsListBox_PreviewMouseWheel"
+                             PreviewMouseLeftButtonDown="TabsListBox_PreviewMouseLeftButtonDown"
+                             PreviewMouseMove="TabsListBox_PreviewMouseMove"
+                             DragOver="TabsListBox_DragOver"
+                             Drop="TabsListBox_Drop"
                              SelectionChanged="TabsListBox_SelectionChanged">
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -92,6 +108,11 @@
                                                     <Setter TargetName="TabCard" Property="Background" Value="{DynamicResource LbBgToolbar}" />
                                                     <Setter TargetName="TabCard" Property="BorderBrush" Value="{DynamicResource LbBorderSubtle}" />
                                                 </Trigger>
+                                                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                    <Setter TargetName="TabCard" Property="MinWidth" Value="42" />
+                                                    <Setter TargetName="TabCard" Property="MaxWidth" Value="54" />
+                                                    <Setter TargetName="TabCard" Property="Padding" Value="11,0,11,0" />
+                                                </DataTrigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Setter.Value>
@@ -105,7 +126,8 @@
                                       MouseDown="TabItemGrid_MouseDown">
                                     <Grid.ContextMenu>
                                         <ContextMenu>
-                                            <MenuItem Header="📌 Ghim lên thanh Dấu trang nhanh" Tag="{Binding}" Click="TabCtxPinFavorite_Click" />
+                                            <MenuItem Header="{Binding PinMenuHeader}" Tag="{Binding}" Click="TabCtxTogglePinTab_Click" />
+                                            <MenuItem Header="⭐ Ghim lên thanh Dấu trang nhanh" Tag="{Binding}" Click="TabCtxPinFavorite_Click" />
                                             <MenuItem Header="◫ Mở song song bên phải (Split View)" Tag="{Binding}" Click="TabCtxOpenSplit_Click" />
                                             <MenuItem Header="🔇 Tắt / Bật âm thanh tab" Tag="{Binding}" Click="TabCtxToggleMute_Click" />
                                             <MenuItem Header="🔊 Tăng âm lượng tab (Volume Booster)">
@@ -168,14 +190,24 @@
                                         </Image>
                                     </Grid>
 
-                                    <!-- Title -->
+                                    <!-- Title (Hidden when Pinned) -->
                                     <TextBlock Grid.Column="1"
                                                Text="{Binding Title}"
                                                FontSize="12.5"
                                                Foreground="{DynamicResource LbTextPrimary}"
                                                VerticalAlignment="Center"
                                                Margin="7,0,4,0"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
 
                                     <!-- Status Badge (Frozen / Unloaded / Incognito / Loading) -->
                                     <TextBlock Grid.Column="2"
@@ -183,7 +215,17 @@
                                                FontSize="11.5"
                                                Foreground="#0284C7"
                                                VerticalAlignment="Center"
-                                               Margin="2,0" />
+                                               Margin="2,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
 
                                     <!-- Audio Mute Button -->
                                     <Button Grid.Column="3"
@@ -206,14 +248,22 @@
                                         </Button.Style>
                                     </Button>
 
-                                    <!-- Close Tab Button -->
+                                    <!-- Close Tab Button (Hidden when Pinned so user cannot close accidentally) -->
                                     <Button Grid.Column="4"
                                             Tag="{Binding}"
-                                            Style="{StaticResource ChromeCircleBtn}"
                                             Width="22" Height="22"
                                             Foreground="{DynamicResource LbTextSecondary}"
                                             Click="CloseTabBtn_Click"
                                             ToolTip="Đóng tab (Ctrl+W hoặc Chuột giữa)">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource ChromeCircleBtn}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
                                         <Viewbox Width="10" Height="10">
                                             <Canvas Width="12" Height="12">
                                                 <Path Data="M 2.2,2.2 L 9.8,9.8 M 9.8,2.2 L 2.2,9.8"
@@ -228,7 +278,7 @@
                     </ListBox>
 
                     <!-- + New Tab & Incognito Right Next to Tabs (like Chrome) -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,3">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,10,3" WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button Style="{StaticResource ChromeCircleBtn}"
                                 Width="30" Height="30"
                                 Margin="0,0,2,0"
@@ -258,26 +308,88 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Right: Compact RAM Meter & 1-Click Sleep Background Tabs -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,3">
-                    <TextBlock x:Name="RamUsageText"
-                               Text="⚡ -- MB"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               Foreground="#059669"
-                               VerticalAlignment="Center"
-                               Margin="0,0,6,0" />
+                <!-- Right: Clickable RAM Inspector + 1-Click Sleep + Window Controls (Minimize / Maximize / Close) -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="RamMeterBtn"
+                            Style="{StaticResource IconToolBtn}"
+                            Height="28"
+                            MinWidth="58"
+                            Padding="8,0"
+                            Margin="0,0,3,3"
+                            Click="RamMeterBtn_Click"
+                            ToolTip="Bấm để xem chi tiết RAM &amp; xả RAM từng tab đang mở">
+                        <TextBlock x:Name="RamUsageText"
+                                   Text="⚡ -- MB"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="#059669"
+                                   VerticalAlignment="Center" />
+                    </Button>
                     <Button x:Name="SleepAllBgBtn"
                             Style="{StaticResource ChromeCircleBtn}"
-                            Width="30" Height="30"
+                            Width="28" Height="28"
+                            Margin="0,0,6,3"
                             Foreground="#0284C7"
                             Click="SleepAllBackground_Click"
                             ToolTip="Click: Đóng băng nhẹ mọi tab nền | Shift+Click: Xả sạch 100% RAM tab nền!">
-                        <Viewbox Width="16" Height="16">
+                        <Viewbox Width="15" Height="15">
                             <Canvas Width="20" Height="20">
                                 <Path Data="M 10,2.5 L 10,17.5 M 3.5,6.25 L 16.5,13.75 M 16.5,6.25 L 3.5,13.75"
                                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                       StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+
+                    <!-- Native-style Windows 11 Caption Buttons -->
+                    <Button x:Name="MinimizeBtn"
+                            Style="{StaticResource TitleBarCaptionBtn}"
+                            Margin="0,-4,0,0"
+                            Click="MinimizeWindow_Click"
+                            ToolTip="Thu nhỏ">
+                        <Viewbox Width="11" Height="11">
+                            <Canvas Width="12" Height="12">
+                                <Path Data="M 1,6 L 11,6"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.3" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <Button x:Name="MaximizeRestoreBtn"
+                            Style="{StaticResource TitleBarCaptionBtn}"
+                            Margin="0,-4,0,0"
+                            Click="MaximizeRestoreWindow_Click"
+                            ToolTip="Phóng to / Thu gọn">
+                        <Grid>
+                            <Viewbox x:Name="MaximizeIconView" Width="11" Height="11">
+                                <Canvas Width="12" Height="12">
+                                    <Rectangle Canvas.Left="1.5" Canvas.Top="1.5" Width="9" Height="9"
+                                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                               StrokeThickness="1.2" />
+                                </Canvas>
+                            </Viewbox>
+                            <Viewbox x:Name="RestoreIconView" Width="11" Height="11" Visibility="Collapsed">
+                                <Canvas Width="12" Height="12">
+                                    <Path Data="M 3.5,3.5 L 3.5,1.5 L 10.5,1.5 L 10.5,8.5 L 8.5,8.5"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.15" />
+                                    <Rectangle Canvas.Left="1.5" Canvas.Top="3.5" Width="7" Height="7"
+                                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                               StrokeThickness="1.15" />
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
+                    </Button>
+                    <Button x:Name="CloseBtn"
+                            Style="{StaticResource TitleBarCloseBtn}"
+                            Margin="0,-4,0,0"
+                            Click="CloseWindow_Click"
+                            ToolTip="Đóng Velok">
+                        <Viewbox Width="11" Height="11">
+                            <Canvas Width="12" Height="12">
+                                <Path Data="M 1.8,1.8 L 10.2,10.2 M 10.2,1.8 L 1.8,10.2"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                             </Canvas>
                         </Viewbox>
                     </Button>
@@ -350,18 +462,35 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- 1-Click Search Engine Toggle Pill -->
-                        <Button x:Name="SearchEngineBadgeBtn"
-                                Grid.Column="0"
-                                Content="G"
-                                Style="{StaticResource ChromeCircleBtn}"
-                                Width="28" Height="28"
-                                FontSize="14.5"
-                                FontWeight="ExtraBold"
-                                Foreground="{DynamicResource LbAccentText}"
-                                Margin="0,0,4,0"
-                                Click="SearchEngineBadge_Click"
-                                ToolTip="Đang tìm bằng Google — Bấm để đổi nhanh Google ↔ DuckDuckGo" />
+                        <!-- Left: Site Info (HTTPS + AdBlock Whitelist + Cookies) + Search Engine Toggle -->
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="SiteInfoBtn"
+                                    Style="{StaticResource ChromeCircleBtn}"
+                                    Width="28" Height="28"
+                                    Foreground="#059669"
+                                    Click="SiteInfoBtn_Click"
+                                    ToolTip="Thông tin trang web, HTTPS, tắt AdBlock riêng trang này &amp; xóa Cookie">
+                                <Viewbox Width="15" Height="15">
+                                    <Canvas Width="20" Height="20">
+                                        <Path x:Name="SiteInfoLockPath"
+                                              Data="M 5.5,9.5 L 14.5,9.5 A 1.5,1.5 0 0 1 16,11 L 16,16.2 A 1.5,1.5 0 0 1 14.5,17.7 L 5.5,17.7 A 1.5,1.5 0 0 1 4,16.2 L 4,11 A 1.5,1.5 0 0 1 5.5,9.5 Z M 7,9.5 L 7,6.8 A 3,3 0 0 1 13,6.8 L 13,9.5"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Canvas>
+                                </Viewbox>
+                            </Button>
+
+                            <Button x:Name="SearchEngineBadgeBtn"
+                                    Content="G"
+                                    Style="{StaticResource ChromeCircleBtn}"
+                                    Width="26" Height="28"
+                                    FontSize="14"
+                                    FontWeight="ExtraBold"
+                                    Foreground="{DynamicResource LbAccentText}"
+                                    Margin="0,0,4,0"
+                                    Click="SearchEngineBadge_Click"
+                                    ToolTip="Đang tìm bằng Google — Bấm để đổi nhanh Google ↔ DuckDuckGo" />
+                        </StackPanel>
 
                         <!-- URL / Search Input -->
                         <TextBox x:Name="UrlTextBox"
@@ -372,9 +501,88 @@
                                  CaretBrush="{DynamicResource LbAccent}"
                                  FontSize="13.5"
                                  VerticalContentAlignment="Center"
+                                 TextChanged="UrlTextBox_TextChanged"
                                  KeyDown="UrlTextBox_KeyDown"
                                  GotKeyboardFocus="UrlTextBox_GotKeyboardFocus"
+                                 LostKeyboardFocus="UrlTextBox_LostKeyboardFocus"
                                  PreviewMouseLeftButtonDown="UrlTextBox_PreviewMouseLeftButtonDown" />
+
+                        <!-- Smart OmniBar Autocomplete Popup (Floats cleanly over WebView2 HWND!) -->
+                        <Popup x:Name="OmniSuggestionsPopup"
+                               PlacementTarget="{Binding ElementName=OmniBarBorder}"
+                               Placement="Bottom"
+                               VerticalOffset="5"
+                               AllowsTransparency="True"
+                               PopupAnimation="Fade"
+                               StaysOpen="False"
+                               Focusable="False">
+                            <Border Width="{Binding ActualWidth, ElementName=OmniBarBorder}"
+                                    Background="{DynamicResource LbBgPopup}"
+                                    BorderBrush="{DynamicResource LbBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="5"
+                                    MaxHeight="360">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="18" ShadowDepth="5" Opacity="0.28" Color="#000000" />
+                                </Border.Effect>
+                                <ListBox x:Name="OmniSuggestionsListBox"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Focusable="False"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         PreviewMouseLeftButtonDown="OmniSuggestionsListBox_PreviewMouseLeftButtonDown">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Margin" Value="0,1" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="SugCard"
+                                                                Background="Transparent"
+                                                                CornerRadius="8"
+                                                                Padding="10,7"
+                                                                Cursor="Hand">
+                                                            <ContentPresenter />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="SugCard" Property="Background" Value="{DynamicResource LbBgHover}" />
+                                                            </Trigger>
+                                                            <Trigger Property="IsSelected" Value="True">
+                                                                <Setter TargetName="SugCard" Property="Background" Value="{DynamicResource LbBgSelected}" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="24" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Icon}" FontSize="13.5" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LbTextPrimary}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="{DynamicResource LbTextSecondary}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Border Grid.Column="2" Background="{DynamicResource LbBgBadge}" CornerRadius="6" Padding="7,2" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                    <TextBlock Text="{Binding KindBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource LbAccentText}" />
+                                                </Border>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+                        </Popup>
 
                         <!-- Inside-Right Bold Chrome OmniBar Badges -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -451,13 +659,36 @@
                     <Button x:Name="DownloadsTopBtn" Style="{StaticResource ChromeCircleBtn}" Margin="0,0,2,0"
                             Click="ToggleDownloadsDrawer_Click"
                             ToolTip="Quản lý Tải xuống (Ctrl+J)">
-                        <Viewbox Width="18" Height="18">
-                            <Canvas Width="20" Height="20">
-                                <Path Data="M 10,3.2 L 10,13.0 M 5.8,9.2 L 10,13.4 L 14.2,9.2 M 3.8,16.5 L 16.2,16.5"
-                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-                            </Canvas>
-                        </Viewbox>
+                        <Grid Width="30" Height="30">
+                            <Ellipse x:Name="DownloadsRingTrack"
+                                     Width="28" Height="28"
+                                     Stroke="{DynamicResource LbBorder}"
+                                     StrokeThickness="2.2"
+                                     Visibility="Collapsed" />
+                            <Path x:Name="DownloadsRingArc"
+                                  Width="30" Height="30"
+                                  Stroke="#0284C7"
+                                  StrokeThickness="2.4"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Visibility="Collapsed" />
+                            <Viewbox Width="17" Height="17">
+                                <Canvas Width="20" Height="20">
+                                    <Path Data="M 10,3.2 L 10,13.0 M 5.8,9.2 L 10,13.4 L 14.2,9.2 M 3.8,16.5 L 16.2,16.5"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
+                            <Ellipse x:Name="DownloadsDoneDot"
+                                     Width="8" Height="8"
+                                     Fill="#10B981"
+                                     Stroke="{DynamicResource LbBgToolbar}"
+                                     StrokeThickness="1.3"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Top"
+                                     Margin="0,2,2,0"
+                                     Visibility="Collapsed" />
+                        </Grid>
                     </Button>
 
                     <!-- Clean Circular Profile Avatar Button (Chrome-sized 26x26) -->
@@ -771,8 +1002,9 @@
                                                     <Run Text="{Binding SpeedText}" Foreground="#0284C7" />
                                                 </TextBlock>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                    <Button Content="▶ Mở" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Height="22" Padding="6,1" FontSize="11" Click="DownloadItemOpen_Click" />
-                                                    <Button Content="⏹" Tag="{Binding}" Height="22" MinWidth="22" Padding="4,1" FontSize="11" Click="DownloadItemCancel_Click" ToolTip="Hủy tải">
+                                                    <Button Content="▶ Mở" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Height="22" Padding="6,1" FontSize="11" Click="DownloadItemOpen_Click" ToolTip="Mở tệp đã tải" />
+                                                    <Button Content="📂" Tag="{Binding}" Style="{StaticResource IconToolBtn}" Height="22" MinWidth="24" Padding="4,1" FontSize="11" Margin="2,0,0,0" Click="DownloadItemRevealFolder_Click" ToolTip="Hiện tệp trong thư mục Windows Explorer" />
+                                                    <Button Content="⏹" Tag="{Binding}" Height="22" MinWidth="22" Padding="4,1" FontSize="11" Margin="2,0,0,0" Click="DownloadItemCancel_Click" ToolTip="Hủy tải">
                                                         <Button.Style>
                                                             <Style TargetType="Button" BasedOn="{StaticResource IconToolBtn}">
                                                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -1011,6 +1243,18 @@
                                 </StackPanel>
                             </Border>
 
+                            <TextBlock Text="THƯ MỤC TẢI XUỐNG (DOWNLOADS)" FontSize="11" FontWeight="Bold" Foreground="#059669" Margin="0,0,0,6" />
+                            <Border Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="SettingDownloadsPathText" Text="C:\Users\Downloads" FontSize="11.5" FontFamily="Consolas, Segoe UI" Foreground="{DynamicResource LbTextSecondary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <WrapPanel>
+                                        <Button Content="📁 Đổi thư mục..." Style="{StaticResource AccentPillBtn}" Background="#059669" Padding="10,5" Margin="0,0,6,4" Click="BrowseDownloadsFolder_Click" />
+                                        <Button Content="↺ Mặc định máy" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Padding="9,5" Margin="0,0,6,4" Click="ResetDownloadsFolder_Click" ToolTip="Đặt lại về thư mục Downloads chuẩn của Windows" />
+                                        <Button Content="↗ Mở" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Padding="9,5" Margin="0,0,0,4" Click="OpenDownloadsFolder_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
                             <TextBlock Text="QUẢN LÝ DỮ LIỆU PORTABLE" FontSize="11" FontWeight="Bold" Foreground="#D97706" Margin="0,0,0,6" />
                             <Border Background="{DynamicResource LbBgCard}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,16">
                                 <StackPanel>
@@ -1046,7 +1290,14 @@
                                 <TextBlock Text="Tài khoản / Email / SĐT:" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
                                 <TextBox x:Name="NewPassUserBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,5" />
                                 <TextBlock Text="Mật khẩu:" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
-                                <PasswordBox x:Name="NewPassSecretBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,5" />
+                                <Grid Margin="0,2,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="NewPassSecretBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" />
+                                    <Button Grid.Column="1" Content="✨ Tạo mạnh" Style="{StaticResource IconToolBtn}" Background="{DynamicResource LbBgCardAlt}" Height="28" Padding="8,2" Margin="5,0,0,0" FontSize="11" Click="GenerateManualPassword_Click" ToolTip="Tạo ngẫu nhiên mật khẩu mạnh 16 ký tự &amp; copy Clipboard" />
+                                </Grid>
                                 <TextBlock Text="Ghi chú (tùy chọn):" FontSize="11" Foreground="{DynamicResource LbTextSecondary}" />
                                 <TextBox x:Name="NewPassNoteBox" Background="{DynamicResource LbBgInput}" Foreground="{DynamicResource LbTextPrimary}" BorderBrush="{DynamicResource LbBorder}" Padding="7,4" Margin="0,2,0,8" />
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

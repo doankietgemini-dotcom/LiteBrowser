@@ -10,7 +10,7 @@
     <AssemblyName>LiteBrowser</AssemblyName>
     <Product>Velok Browser</Product>
     <AssemblyTitle>Velok</AssemblyTitle>
-    <Version>1.2.2</Version>
+    <Version>1.3.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

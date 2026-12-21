@@ -205,8 +205,20 @@ public class BrowserTabItem : INotifyPropertyChanged
     public bool IsPinned
     {
         get => _isPinned;
-        set { if (_isPinned != value) { _isPinned = value; OnPropertyChanged(); } }
+        set
+        {
+            if (_isPinned != value)
+            {
+                _isPinned = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(PinMenuHeader));
+                OnPropertyChanged(nameof(TooltipText));
+            }
+        }
     }
+
+    [JsonIgnore]
+    public string PinMenuHeader => IsPinned ? "📌 Bỏ ghim tab" : "📌 Ghim tab (thu gọn icon)";
 
     public bool IsIncognito
     {
@@ -427,6 +439,7 @@ public class AppSettings
     public bool RestoreSessionOnStartup { get; set; } = true;
     public bool EnableTabSounds { get; set; } = true;
     public bool AdBlockEnabled { get; set; } = true;
+    public HashSet<string> AdBlockAllowedDomains { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool PopupBlockerEnabled { get; set; } = true;
     public HashSet<string> PopupAllowedDomains { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool CleanTrackingUrls { get; set; } = true;
