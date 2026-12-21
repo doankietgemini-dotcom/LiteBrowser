@@ -13,16 +13,16 @@
         PreviewKeyDown="MainWindow_PreviewKeyDown">
     <Grid Background="{DynamicResource LbBgBase}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="40" />
-            <RowDefinition Height="46" />
+            <RowDefinition x:Name="TabStripRow" Height="40" />
+            <RowDefinition x:Name="ToolbarRow" Height="46" />
             <RowDefinition x:Name="BookmarksBarRow" Height="34" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="PromptBarsRow" Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="ToastRow" Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- ROW 0: Chrome-Style Horizontal Tab Strip -->
-        <Border Grid.Row="0" Background="{DynamicResource LbBgTitleBar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,5,10,0">
+        <Border x:Name="TabStripBorder" Grid.Row="0" Background="{DynamicResource LbBgTitleBar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,5,10,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -286,7 +286,7 @@
         </Border>
 
         <!-- ROW 1: Chrome-Style Navigation & Full-Width Rounded Pill Address Bar -->
-        <Border Grid.Row="1" Background="{DynamicResource LbBgToolbar}" Padding="8,5">
+        <Border x:Name="ToolbarBorder" Grid.Row="1" Background="{DynamicResource LbBgToolbar}" Padding="8,5">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -568,7 +568,7 @@
         </Border>
 
         <!-- ROW 3: Non-Intrusive Prompt Bars (Save Password & Blocked Popup — Zero HWND overlap!) -->
-        <StackPanel Grid.Row="3">
+        <StackPanel x:Name="PromptBarsPanel" Grid.Row="3">
             <Border x:Name="SavePasswordBar"
                     Background="{DynamicResource LbToastBg}"
                     BorderBrush="{DynamicResource LbAccent}"
@@ -625,7 +625,7 @@
             <!-- COLUMN 0: Full-Width Web Canvas (Supports Single + Split View!) -->
             <Grid x:Name="WebCanvasSplitGrid" Grid.Column="0" Background="{DynamicResource LbBgCanvas}">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="PrimaryWebCol" Width="*" />
                     <ColumnDefinition x:Name="SplitterCol" Width="0" />
                     <ColumnDefinition x:Name="SecondarySplitCol" Width="0" />
                 </Grid.ColumnDefinitions>
@@ -655,10 +655,10 @@
                 <!-- Secondary Split View Container -->
                 <Grid x:Name="SecondarySplitContainer" Grid.Column="2" Visibility="Collapsed">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="32" />
+                        <RowDefinition x:Name="SplitHeaderRow" Height="32" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Border Grid.Row="0" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,2">
+                    <Border x:Name="SplitHeaderBorder" Grid.Row="0" Background="{DynamicResource LbBgToolbar}" BorderBrush="{DynamicResource LbBorderSubtle}" BorderThickness="0,0,0,1" Padding="8,2">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

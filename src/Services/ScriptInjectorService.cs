@@ -93,9 +93,11 @@ public class ScriptInjectorService
         setTimeout(checkYt, 500);
     }
 
-    // 3. Smart Login Credential Capture (works on standard forms & React/Vue/SPA login pages)
+    // 3. Smart Login Credential Capture (works on standard forms, 2-step logins & React/Vue/SPA pages)
     let lastCapturedPass = '';
     let lastCapturedUser = '';
+    let lastHintedUser = '';
+    let lastEmittedPair = '';
 
     const findBestUsername = (passEl) => {
         const scope = (passEl && passEl.form) || document;
@@ -106,8 +108,8 @@ public class ScriptInjectorService
         });
         // Prefer input directly preceding password field, or matching email/user name/autocomplete hints
         const hintMatch = inputs.find(el => {
-            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
-            return (el.value || '').trim().length > 0 && /(user|email|mail|login|phone|account|ident|sdt|tài khoản|tai khoan)/i.test(sig);
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+            return (el.value || '').trim().length > 0 && /(user|email|mail|login|phone|account|ident|sdt|sđt|tài khoản|tai khoan|điện thoại|dien thoai)/i.test(sig);
         });
         if (hintMatch) return hintMatch.value.trim();
 
@@ -116,12 +118,27 @@ public class ScriptInjectorService
         return lastCapturedUser;
     };
 
+    const emitUserHint = (usr) => {
+        try {
+            const cleaned = (usr || '').trim();
+            if (cleaned.length < 3 || cleaned.length > 180 || cleaned === lastHintedUser) return;
+            lastHintedUser = cleaned;
+            window.chrome?.webview?.postMessage(JSON.stringify({
+                type: 'loginUserHint',
+                url: location.href,
+                username: cleaned
+            }));
+        } catch {}
+    };
+
     const emitCredentialIfReady = (passEl) => {
         try {
             const pw = passEl ? (passEl.value || '') : lastCapturedPass;
             if (!pw || pw.length < 2) return;
-            const usr = findBestUsername(passEl) || lastCapturedUser;
-            if (!usr) return;
+            const usr = findBestUsername(passEl) || lastCapturedUser || '';
+            const pairKey = location.hostname + '|' + usr + '|' + pw;
+            if (pairKey === lastEmittedPair) return;
+            lastEmittedPair = pairKey;
             window.chrome?.webview?.postMessage(JSON.stringify({
                 type: 'savePasswordPrompt',
                 url: location.href,
@@ -139,11 +156,29 @@ public class ScriptInjectorService
         if (t === 'password' && el.value) {
             lastCapturedPass = el.value;
             const u = findBestUsername(el);
-            if (u) lastCapturedUser = u;
-        } else if ((t === 'email' || t === 'text' || t === 'tel') && el.value && el.value.trim().length >= 3) {
-            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '')).toLowerCase();
-            if (/(user|email|mail|login|phone|account|ident)/i.test(sig) || document.querySelector('input[type=""password""]')) {
+            if (u) {
+                lastCapturedUser = u;
+                emitUserHint(u);
+            }
+        } else if ((t === 'email' || t === 'text' || t === 'tel' || t === 'username') && el.value && el.value.trim().length >= 3) {
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+            if (!/(search|tim.?kiem|tìm.?kiếm|query|filter|otp|captcha)/i.test(sig) &&
+                (/(user|email|mail|login|phone|account|ident|sdt|sđt|tài khoản|tai khoan|điện thoại|dien thoai)/i.test(sig) || document.querySelector('input[type=""password""]'))) {
                 lastCapturedUser = el.value.trim();
+            }
+        }
+    }, true);
+
+    document.addEventListener('change', (e) => {
+        const el = e.target;
+        if (!el || el.tagName !== 'INPUT') return;
+        const t = (el.type || '').toLowerCase();
+        if ((t === 'email' || t === 'text' || t === 'tel' || t === 'username') && el.value && el.value.trim().length >= 3) {
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
+            if (!/(search|tim.?kiem|tìm.?kiếm|query|filter|otp|captcha)/i.test(sig) &&
+                (/(user|email|mail|login|phone|account|ident|sdt|sđt|tài khoản|tai khoan|điện thoại|dien thoai)/i.test(sig) || document.querySelector('input[type=""password""]'))) {
+                lastCapturedUser = el.value.trim();
+                emitUserHint(lastCapturedUser);
             }
         }
     }, true);
@@ -151,26 +186,46 @@ public class ScriptInjectorService
     document.addEventListener('submit', (e) => {
         const form = e.target;
         const pw = form && form.querySelector ? form.querySelector('input[type=""password""]') : null;
-        if (pw && pw.value) emitCredentialIfReady(pw);
+        if (pw && pw.value) {
+            emitCredentialIfReady(pw);
+        } else if (lastCapturedUser) {
+            emitUserHint(lastCapturedUser);
+        }
     }, true);
 
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && e.target.type === 'password') {
-            emitCredentialIfReady(e.target);
+        if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') {
+            const t = (e.target.type || '').toLowerCase();
+            if (t === 'password') {
+                emitCredentialIfReady(e.target);
+            } else if (lastCapturedUser) {
+                emitUserHint(lastCapturedUser);
+            }
         }
     }, true);
 
     document.addEventListener('click', (e) => {
-        const btn = e.target && e.target.closest ? e.target.closest('button, input[type=""submit""], [role=""button""]') : null;
+        const btn = e.target && e.target.closest ? e.target.closest('button, input[type=""submit""], [role=""button""], a') : null;
         if (!btn) return;
         const pw = document.querySelector('input[type=""password""]');
         if ((pw && pw.value) || lastCapturedPass) {
-            const label = ((btn.innerText || btn.value || '') + ' ' + (btn.type || '')).toLowerCase();
-            if (btn.type === 'submit' || /(log ?in|sign ?in|đăng nhập|dang nhap|tiếp|next|continue|submit)/i.test(label)) {
+            const label = ((btn.innerText || btn.value || btn.getAttribute('aria-label') || '') + ' ' + (btn.type || '')).toLowerCase();
+            const sameForm = pw && pw.form && btn.closest('form') === pw.form;
+            if (btn.type === 'submit' || sameForm || /(log ?in|sign ?in|đăng nhập|dang nhap|tiếp|next|continue|submit|xác nhận|xac nhan|enter|vào)/i.test(label)) {
                 emitCredentialIfReady(pw);
+            }
+        } else if (lastCapturedUser) {
+            const label = ((btn.innerText || btn.value || btn.getAttribute('aria-label') || '') + ' ' + (btn.type || '')).toLowerCase();
+            if (btn.type === 'submit' || /(tiếp|next|continue|log ?in|sign ?in|đăng nhập|dang nhap)/i.test(label)) {
+                emitUserHint(lastCapturedUser);
             }
         }
     }, true);
+
+    window.addEventListener('pagehide', () => {
+        if (lastCapturedPass) emitCredentialIfReady(null);
+        else if (lastCapturedUser) emitUserHint(lastCapturedUser);
+    });
 
     // 4. Floating Selection Mini-Toolbar (Highlight text => Translate / Search / Copy right at cursor!)
     let selHost = null;
@@ -1093,6 +1148,519 @@ public class ScriptInjectorService
         }
     }
 
+    /// <summary>
+    /// Injects an in-page Chrome/Bitwarden-style credential suggestion dropdown + key badge
+    /// anchored directly to login inputs. Only safe metadata (username/domain/note) is sent to JS;
+    /// plaintext passwords stay exclusively inside DPAPI vault and are filled only upon user click.
+    /// </summary>
+    public async Task InjectCredentialSuggestionsAsync(WebView2? webView, IReadOnlyList<SavedCredential> matches, bool isDark)
+    {
+        if (webView?.CoreWebView2 == null) return;
+
+        var safeItems = matches.Select(m => new
+        {
+            u = m.Username ?? "",
+            d = m.Domain ?? "",
+            n = m.Note ?? ""
+        }).ToList();
+
+        var itemsJson = JsonSerializer.Serialize(safeItems);
+        var darkJs = isDark ? "true" : "false";
+
+        var js = $@"
+(() => {{
+    const incomingItems = {itemsJson};
+    const incomingDark = {darkJs};
+
+    if (typeof window.__lbCredUpdate === 'function') {{
+        window.__lbCredUpdate(incomingItems, incomingDark);
+        return;
+    }}
+
+    if (!incomingItems || incomingItems.length === 0) return;
+
+    let creds = incomingItems;
+    let isDark = incomingDark;
+    let activeInput = null;
+    let dropdownHost = null;
+    let dropdownShadow = null;
+    let badgeHost = null;
+    let badgeShadow = null;
+    let badgeInput = null;
+    let selectedIdx = -1;
+    let visibleItems = [];
+    let isDropdownOpen = false;
+    let justFilledUntil = 0;
+    const autoShownInputs = new WeakSet();
+
+    const isElemVisible = (el) => {{
+        if (!el || !el.isConnected || el.disabled || el.readOnly) return false;
+        const style = window.getComputedStyle(el);
+        if (!style || style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') === 0) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 60 && r.height >= 18;
+    }};
+
+    const getSig = (el) => (
+        (el.name || '') + ' ' +
+        (el.id || '') + ' ' +
+        (el.autocomplete || '') + ' ' +
+        (el.placeholder || '') + ' ' +
+        (el.getAttribute('aria-label') || '')
+    ).toLowerCase();
+
+    const isExcludedInput = (el) => {{
+        const t = (el.type || 'text').toLowerCase();
+        if (['hidden', 'checkbox', 'radio', 'submit', 'button', 'file', 'date', 'number', 'range', 'color', 'search', 'image', 'reset'].includes(t))
+            return true;
+        const sig = getSig(el);
+        return /(search|tim.?kiem|tìm.?kiếm|query|filter|keyword|otp|captcha|verify|2fa|promo|coupon|voucher|comment|message|chat|status|post|title|subject|address|city|zip|card|cvv)/i.test(sig);
+    }};
+
+    const hasStrongUserHint = (el) => {{
+        const ac = (el.autocomplete || '').toLowerCase();
+        if (ac === 'username' || ac === 'email' || ac.includes('username')) return true;
+        const t = (el.type || 'text').toLowerCase();
+        if (t === 'email') return true;
+        const sig = getSig(el);
+        return /(user|email|mail|login|phone|account|ident|sdt|sđt|tài khoản|tai khoan|điện thoại|dien thoai|ten.?dang.?nhap|tên.?đăng.?nhập|mssv|mã sinh viên)/i.test(sig);
+    }};
+
+    const isLoginUrl = () => /(login|signin|sign-in|log-in|auth|account|dang-nhap|dangnhap|sso|oauth|session)/i.test(location.hostname + location.pathname + location.search);
+
+    const getVisiblePasswordInputs = (scope) =>
+        Array.from((scope || document).querySelectorAll('input[type=""password""]')).filter(isElemVisible);
+
+    const isLoginField = (el) => {{
+        if (!el || el.tagName !== 'INPUT' || !isElemVisible(el) || isExcludedInput(el)) return false;
+        const t = (el.type || 'text').toLowerCase();
+        if (t === 'password') {{
+            const ac = (el.autocomplete || '').toLowerCase();
+            const allPw = getVisiblePasswordInputs(el.form || document);
+            if (ac === 'new-password' && allPw.length >= 2) return false;
+            return true;
+        }}
+        if (t !== 'text' && t !== 'email' && t !== 'tel' && t !== 'username') return false;
+
+        // If inside a form/page with a visible password input, check if this is the username/email input
+        const scope = el.form || el.closest('[role=""dialog""], main, section, form') || document;
+        const pwList = getVisiblePasswordInputs(scope);
+        if (pwList.length > 0) {{
+            if (hasStrongUserHint(el)) return true;
+            // Or the nearest text/email/tel input right before the password input
+            const candidates = Array.from(scope.querySelectorAll('input')).filter(x => {{
+                if (!isElemVisible(x) || isExcludedInput(x)) return false;
+                const xt = (x.type || 'text').toLowerCase();
+                return xt === 'text' || xt === 'email' || xt === 'tel' || xt === 'username';
+            }});
+            const idx = candidates.indexOf(el);
+            return idx >= 0 && candidates.length <= 2;
+        }}
+
+        // 2-step login pages (Google / Microsoft / Shopee step 1: email/phone before password)
+        if (isLoginUrl() && hasStrongUserHint(el)) return true;
+        const ac = (el.autocomplete || '').toLowerCase();
+        if (ac === 'username' || ac.includes('webauthn')) return true;
+
+        return false;
+    }};
+
+    const findPrimaryLoginInput = () => {{
+        const pwList = getVisiblePasswordInputs(document);
+        if (pwList.length > 0) {{
+            const pw = pwList[0];
+            const scope = pw.form || pw.closest('[role=""dialog""], main, section, form') || document;
+            const userCandidates = Array.from(scope.querySelectorAll('input')).filter(x => x !== pw && isLoginField(x));
+            if (userCandidates.length > 0) return userCandidates[0];
+            return isLoginField(pw) ? pw : null;
+        }}
+        const allInputs = Array.from(document.querySelectorAll('input'));
+        return allInputs.find(isLoginField) || null;
+    }};
+
+    const escHtml = (s) => String(s || '').replace(/[&<>""']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;',""'"":'&#39;'}}[c]));
+
+    const hideDropdown = () => {{
+        isDropdownOpen = false;
+        selectedIdx = -1;
+        if (dropdownHost) {{
+            dropdownHost.remove();
+            dropdownHost = null;
+            dropdownShadow = null;
+        }}
+    }};
+
+    const hideBadge = () => {{
+        badgeInput = null;
+        if (badgeHost) {{
+            badgeHost.remove();
+            badgeHost = null;
+            badgeShadow = null;
+        }}
+    }};
+
+    const triggerFill = (item) => {{
+        if (!item) return;
+        justFilledUntil = Date.now() + 900;
+        window.__lbLastTargetInput = activeInput || badgeInput || null;
+        hideDropdown();
+        try {{
+            window.chrome?.webview?.postMessage(JSON.stringify({{
+                type: 'requestCredentialFill',
+                username: item.u,
+                domain: item.d
+            }}));
+        }} catch {{}}
+    }};
+
+    const positionDropdown = () => {{
+        if (!dropdownHost || !activeInput || !isElemVisible(activeInput)) {{
+            hideDropdown();
+            return;
+        }}
+        const r = activeInput.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > window.innerHeight) {{
+            hideDropdown();
+            return;
+        }}
+        const width = Math.min(Math.max(r.width, 275), Math.min(370, window.innerWidth - 16));
+        const left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - width - 8));
+        const estHeight = Math.min(280, 44 + visibleItems.length * 52);
+        let top = r.bottom + 5;
+        if (top + estHeight > window.innerHeight - 8 && r.top - estHeight - 5 > 8) {{
+            top = r.top - estHeight - 5;
+        }}
+        dropdownHost.style.left = left + 'px';
+        dropdownHost.style.top = top + 'px';
+        dropdownHost.style.width = width + 'px';
+    }};
+
+    const positionBadge = () => {{
+        if (!badgeHost || !badgeInput || !isElemVisible(badgeInput)) {{
+            hideBadge();
+            return;
+        }}
+        const r = badgeInput.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {{
+            badgeHost.style.display = 'none';
+            return;
+        }}
+        badgeHost.style.display = 'block';
+        const btnSize = 24;
+        const rightOffset = (badgeInput.type || '').toLowerCase() === 'password' ? 34 : 8;
+        const left = Math.max(r.left + 4, r.right - btnSize - rightOffset);
+        const top = r.top + (r.height - btnSize) / 2;
+        badgeHost.style.left = left + 'px';
+        badgeHost.style.top = top + 'px';
+    }};
+
+    const showBadgeFor = (el) => {{
+        if (!creds || creds.length === 0 || !el || !isElemVisible(el)) {{
+            hideBadge();
+            return;
+        }}
+        badgeInput = el;
+        if (!badgeHost) {{
+            badgeHost = document.createElement('div');
+            badgeHost.id = '__lb_cred_badge_host';
+            badgeHost.style.cssText = 'position:fixed!important;z-index:2147483646!important;pointer-events:auto!important;';
+            badgeShadow = badgeHost.attachShadow({{ mode: 'closed' }});
+            document.documentElement.appendChild(badgeHost);
+        }}
+        const bg = isDark ? 'rgba(30,41,59,0.92)' : 'rgba(255,251,235,0.96)';
+        const border = isDark ? 'rgba(251,191,36,0.55)' : 'rgba(217,119,6,0.45)';
+        const fg = isDark ? '#FBBF24' : '#B45309';
+        badgeShadow.innerHTML = `
+            <style>
+                button {{
+                    width:24px; height:24px; padding:0; border-radius:6px;
+                    border:1px solid ${{border}}; background:${{bg}}; color:${{fg}};
+                    display:flex; align-items:center; justify-content:center;
+                    cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.18);
+                    transition:transform 0.12s ease, background 0.12s ease;
+                }}
+                button:hover {{ transform:scale(1.08); }}
+            </style>
+            <button id=""btn"" type=""button"" title=""Velok: Chọn tài khoản đã lưu để tự điền"">
+                <svg width=""14"" height=""14"" viewBox=""0 0 20 20"" fill=""none"">
+                    <path d=""M 7,13.5 A 3.8,3.8 0 1 1 7,5.9 A 3.8,3.8 0 1 1 7,13.5 M 10.8,9.7 L 17.8,9.7 M 15,9.7 L 15,13.0 M 17.8,9.7 L 17.8,12.4""
+                          stroke=""currentColor"" stroke-width=""2.1"" stroke-linecap=""round"" stroke-linejoin=""round""/>
+                </svg>
+            </button>
+        `;
+        const btn = badgeShadow.getElementById('btn');
+        btn.addEventListener('mousedown', (e) => {{
+            e.preventDefault();
+            e.stopPropagation();
+            if (isDropdownOpen && activeInput === badgeInput) {{
+                hideDropdown();
+            }} else {{
+                showDropdownFor(badgeInput, false);
+            }}
+        }});
+        positionBadge();
+    }};
+
+    const renderDropdownContent = () => {{
+        if (!dropdownShadow) return;
+        const bg = isDark ? '#0F172A' : '#FFFFFF';
+        const headerBg = isDark ? '#151E32' : '#F8FAFC';
+        const border = isDark ? '#334155' : '#CBD5E1';
+        const textPrimary = isDark ? '#F8FAFC' : '#0F172A';
+        const textSecondary = isDark ? '#94A3B8' : '#64748B';
+        const hoverBg = isDark ? '#1E293B' : '#EEF2FF';
+        const accentBg = isDark ? 'rgba(99,102,241,0.22)' : '#E0E7FF';
+        const accentFg = isDark ? '#A5B4FC' : '#4338CA';
+        const pillBg = isDark ? '#4F46E5' : '#4F46E5';
+
+        const rowsHtml = visibleItems.map((it, i) => {{
+            const initial = (it.u || '?').trim().charAt(0).toUpperCase() || '?';
+            const sub = it.n ? `${{it.n}} · ${{it.d}}` : it.d;
+            const selClass = i === selectedIdx ? 'item sel' : 'item';
+            return `
+                <button class=""${{selClass}}"" data-idx=""${{i}}"" type=""button"">
+                    <div class=""av"">${{escHtml(initial)}}</div>
+                    <div class=""meta"">
+                        <div class=""user"">${{escHtml(it.u)}}</div>
+                        <div class=""sub"">••••••••  ·  ${{escHtml(sub)}}</div>
+                    </div>
+                    <div class=""pill"">Điền</div>
+                </button>
+            `;
+        }}).join('');
+
+        dropdownShadow.innerHTML = `
+            <style>
+                * {{ box-sizing:border-box; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; }}
+                .card {{
+                    background:${{bg}}; border:1px solid ${{border}}; border-radius:12px;
+                    box-shadow:0 12px 32px rgba(0,0,0,${{isDark ? '0.52' : '0.18'}});
+                    overflow:hidden; animation:lbFade 0.12s ease-out;
+                }}
+                @keyframes lbFade {{ from {{ opacity:0; transform:translateY(-4px); }} to {{ opacity:1; transform:translateY(0); }} }}
+                .hdr {{
+                    display:flex; align-items:center; justify-content:space-between;
+                    padding:7px 11px; background:${{headerBg}}; border-bottom:1px solid ${{border}};
+                    font-size:11.5px; font-weight:700; color:${{textSecondary}};
+                }}
+                .hdr-l {{ display:flex; align-items:center; gap:6px; }}
+                .close {{
+                    background:transparent; border:none; color:${{textSecondary}}; cursor:pointer;
+                    font-size:12px; width:20px; height:20px; border-radius:5px; display:flex;
+                    align-items:center; justify-content:center; padding:0;
+                }}
+                .close:hover {{ background:${{hoverBg}}; color:${{textPrimary}}; }}
+                .list {{ max-height:230px; overflow-y:auto; padding:4px; }}
+                .item {{
+                    width:100%; display:flex; align-items:center; gap:9px;
+                    padding:7px 8px; border:none; border-radius:8px; background:transparent;
+                    cursor:pointer; text-align:left; transition:background 0.1s ease;
+                }}
+                .item:hover, .item.sel {{ background:${{hoverBg}}; }}
+                .av {{
+                    width:30px; height:30px; border-radius:50%; flex-shrink:0;
+                    background:${{accentBg}}; color:${{accentFg}};
+                    display:flex; align-items:center; justify-content:center;
+                    font-size:13px; font-weight:800;
+                }}
+                .meta {{ flex:1; min-width:0; }}
+                .user {{
+                    font-size:13px; font-weight:700; color:${{textPrimary}};
+                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+                }}
+                .sub {{
+                    font-size:11px; color:${{textSecondary}}; margin-top:1px;
+                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+                }}
+                .pill {{
+                    flex-shrink:0; font-size:11px; font-weight:700; color:#FFFFFF;
+                    background:${{pillBg}}; padding:3px 9px; border-radius:999px;
+                    opacity:0.9;
+                }}
+                .item:hover .pill, .item.sel .pill {{ opacity:1; }}
+            </style>
+            <div class=""card"">
+                <div class=""hdr"">
+                    <div class=""hdr-l"">
+                        <span>🔑</span>
+                        <span>Tài khoản đã lưu — Bấm để tự điền</span>
+                    </div>
+                    <button id=""lb-close"" class=""close"" type=""button"" title=""Đóng (Esc)"">✕</button>
+                </div>
+                <div class=""list"">${{rowsHtml}}</div>
+            </div>
+        `;
+
+        const closeBtn = dropdownShadow.getElementById('lb-close');
+        if (closeBtn) {{
+            closeBtn.addEventListener('mousedown', (e) => {{
+                e.preventDefault();
+                e.stopPropagation();
+                hideDropdown();
+            }});
+        }}
+
+        dropdownShadow.querySelectorAll('.item').forEach((btn) => {{
+            btn.addEventListener('mousedown', (e) => {{
+                e.preventDefault();
+                e.stopPropagation();
+                const idx = parseInt(btn.getAttribute('data-idx') || '-1', 10);
+                if (idx >= 0 && idx < visibleItems.length) {{
+                    triggerFill(visibleItems[idx]);
+                }}
+            }});
+            btn.addEventListener('mouseenter', () => {{
+                const idx = parseInt(btn.getAttribute('data-idx') || '-1', 10);
+                selectedIdx = idx;
+            }});
+        }});
+    }};
+
+    const showDropdownFor = (el, filterByTyped = false) => {{
+        if (!creds || creds.length === 0 || !el || !isElemVisible(el)) {{
+            hideDropdown();
+            return;
+        }}
+        if (Date.now() < justFilledUntil) return;
+
+        activeInput = el;
+        const isPw = (el.type || '').toLowerCase() === 'password';
+        const typed = (!isPw && filterByTyped) ? (el.value || '').trim().toLowerCase() : '';
+        visibleItems = typed
+            ? creds.filter(c => (c.u || '').toLowerCase().includes(typed) || (c.n || '').toLowerCase().includes(typed))
+            : creds.slice();
+
+        if (visibleItems.length === 0) {{
+            hideDropdown();
+            return;
+        }}
+
+        selectedIdx = -1;
+        if (!dropdownHost) {{
+            dropdownHost = document.createElement('div');
+            dropdownHost.id = '__lb_cred_dropdown_host';
+            dropdownHost.style.cssText = 'position:fixed!important;z-index:2147483647!important;pointer-events:auto!important;';
+            dropdownShadow = dropdownHost.attachShadow({{ mode: 'closed' }});
+            document.documentElement.appendChild(dropdownHost);
+        }}
+        isDropdownOpen = true;
+        renderDropdownContent();
+        positionDropdown();
+        showBadgeFor(el);
+    }};
+
+    const scanForLoginForms = (allowAutoOpen) => {{
+        if (!creds || creds.length === 0) {{
+            hideDropdown();
+            hideBadge();
+            return;
+        }}
+        const primary = findPrimaryLoginInput();
+        if (!primary) {{
+            if (!activeInput || !isElemVisible(activeInput)) {{
+                hideDropdown();
+                hideBadge();
+            }}
+            return;
+        }}
+        showBadgeFor(primary);
+
+        // Auto-open suggestion dropdown once when an empty login form appears on screen
+        if (allowAutoOpen && !isDropdownOpen && !autoShownInputs.has(primary) && !(primary.value || '').trim()) {{
+            const r = primary.getBoundingClientRect();
+            if (r.top >= 0 && r.bottom <= window.innerHeight) {{
+                autoShownInputs.add(primary);
+                showDropdownFor(primary, false);
+            }}
+        }}
+    }};
+
+    document.addEventListener('focusin', (e) => {{
+        const el = e.target;
+        if (isLoginField(el)) {{
+            showDropdownFor(el, false);
+        }}
+    }}, true);
+
+    document.addEventListener('click', (e) => {{
+        const el = e.target;
+        if (el === dropdownHost || el === badgeHost) return;
+        if (isLoginField(el)) {{
+            showDropdownFor(el, false);
+        }} else if (isDropdownOpen) {{
+            hideDropdown();
+        }}
+    }}, true);
+
+    document.addEventListener('input', (e) => {{
+        const el = e.target;
+        if (el === activeInput && isLoginField(el)) {{
+            showDropdownFor(el, true);
+        }}
+    }}, true);
+
+    document.addEventListener('keydown', (e) => {{
+        if (!isDropdownOpen || !visibleItems.length) return;
+        if (e.key === 'Escape') {{
+            hideDropdown();
+        }} else if (e.key === 'ArrowDown') {{
+            e.preventDefault();
+            selectedIdx = (selectedIdx + 1) % visibleItems.length;
+            renderDropdownContent();
+        }} else if (e.key === 'ArrowUp') {{
+            e.preventDefault();
+            selectedIdx = selectedIdx <= 0 ? visibleItems.length - 1 : selectedIdx - 1;
+            renderDropdownContent();
+        }} else if (e.key === 'Enter' && selectedIdx >= 0 && selectedIdx < visibleItems.length) {{
+            e.preventDefault();
+            e.stopPropagation();
+            triggerFill(visibleItems[selectedIdx]);
+        }}
+    }}, true);
+
+    const onViewportMove = () => {{
+        if (isDropdownOpen) positionDropdown();
+        if (badgeHost) positionBadge();
+    }};
+    window.addEventListener('scroll', onViewportMove, true);
+    window.addEventListener('resize', onViewportMove, true);
+
+    let scanTimer = null;
+    const scheduleScan = (allowAutoOpen) => {{
+        if (scanTimer) clearTimeout(scanTimer);
+        scanTimer = setTimeout(() => scanForLoginForms(allowAutoOpen), 220);
+    }};
+
+    const mo = new MutationObserver(() => scheduleScan(true));
+    if (document.documentElement) {{
+        mo.observe(document.documentElement, {{ childList: true, subtree: true }});
+    }}
+
+    window.__lbCredUpdate = (newItems, darkMode) => {{
+        creds = newItems || [];
+        isDark = !!darkMode;
+        if (creds.length === 0) {{
+            hideDropdown();
+            hideBadge();
+            return;
+        }}
+        if (isDropdownOpen && activeInput && isElemVisible(activeInput)) {{
+            showDropdownFor(activeInput, false);
+        }} else {{
+            scheduleScan(true);
+        }}
+    }};
+
+    scheduleScan(true);
+}})();";
+
+        try
+        {
+            await webView.CoreWebView2.ExecuteScriptAsync(js);
+        }
+        catch { }
+    }
+
     public async Task<bool> AutofillCredentialAsync(WebView2? webView, string username, string password, bool onlyIfEmpty = false)
     {
         if (webView?.CoreWebView2 == null) return false;
@@ -1107,31 +1675,65 @@ public class ScriptInjectorService
     const onlyIfEmpty = {onlyEmptyJs};
 
     const setNativeVal = (el, val) => {{
+        const prev = el.value;
+        el.dispatchEvent(new Event('focus', {{ bubbles: true }}));
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
         if (setter) setter.call(el, val);
         else el.value = val;
+        if (el._valueTracker) {{
+            el._valueTracker.setValue(prev === val ? '' : prev);
+        }}
         el.dispatchEvent(new Event('input', {{ bubbles: true }}));
         el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-        el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
     }};
 
-    const isVisible = (el) => el && !el.disabled && !el.readOnly && el.offsetParent !== null;
+    const isVisible = (el) => {{
+        if (!el || !el.isConnected || el.disabled || el.readOnly) return false;
+        const st = window.getComputedStyle(el);
+        if (!st || st.display === 'none' || st.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+    }};
 
-    const passInputs = Array.from(document.querySelectorAll('input[type=""password""]')).filter(isVisible);
-    const pwEl = passInputs[0] || null;
+    const targetEl = window.__lbLastTargetInput && isVisible(window.__lbLastTargetInput)
+        ? window.__lbLastTargetInput
+        : null;
+    window.__lbLastTargetInput = null;
 
-    // Find username input inside same form or page
-    const scope = (pwEl && pwEl.form) || document;
-    const textInputs = Array.from(scope.querySelectorAll('input')).filter(el => {{
-        if (!isVisible(el) || el === pwEl) return false;
-        const t = (el.type || 'text').toLowerCase();
-        return t === 'email' || t === 'text' || t === 'tel' || t === 'username';
-    }});
+    let pwEl = null;
+    let userEl = null;
 
-    const userEl = textInputs.find(el => {{
-        const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
-        return /(user|email|mail|login|phone|account|ident|sdt|tài khoản|tai khoan)/i.test(sig);
-    }}) || (pwEl ? textInputs[0] : null);
+    const findUserInScope = (scope, excludePw) => {{
+        const textInputs = Array.from(scope.querySelectorAll('input')).filter(el => {{
+            if (!isVisible(el) || el === excludePw) return false;
+            const t = (el.type || 'text').toLowerCase();
+            if (t !== 'email' && t !== 'text' && t !== 'tel' && t !== 'username') return false;
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '')).toLowerCase();
+            return !/(search|tim.?kiem|tìm.?kiếm|query|filter|otp|captcha)/i.test(sig);
+        }});
+        return textInputs.find(el => {{
+            const sig = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.autocomplete || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+            return /(user|email|mail|login|phone|account|ident|sdt|sđt|tài khoản|tai khoan|điện thoại|dien thoai)/i.test(sig);
+        }}) || (excludePw ? textInputs[0] : null);
+    }};
+
+    if (targetEl) {{
+        const t = (targetEl.type || 'text').toLowerCase();
+        const scope = targetEl.form || targetEl.closest('[role=""dialog""], main, section, form') || document;
+        if (t === 'password') {{
+            pwEl = targetEl;
+            userEl = findUserInScope(scope, pwEl);
+        }} else {{
+            userEl = targetEl;
+            const pws = Array.from(scope.querySelectorAll('input[type=""password""]')).filter(isVisible);
+            pwEl = pws[0] || null;
+        }}
+    }} else {{
+        const passInputs = Array.from(document.querySelectorAll('input[type=""password""]')).filter(isVisible);
+        pwEl = passInputs[0] || null;
+        const scope = (pwEl && pwEl.form) || document;
+        userEl = findUserInScope(scope, pwEl);
+    }}
 
     if (!pwEl && !userEl) return false;
     if (onlyIfEmpty && pwEl && pwEl.value && pwEl.value.length > 0) return false;
@@ -1145,6 +1747,9 @@ public class ScriptInjectorService
         setNativeVal(pwEl, passVal);
         filled = true;
     }}
+    try {{
+        (pwEl || userEl)?.focus();
+    }} catch {{}}
     return filled;
 }})();";
 
