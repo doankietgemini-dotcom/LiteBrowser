@@ -477,29 +477,35 @@ public partial class MainWindow
         {
             var pill = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(215, 15, 23, 42)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(14, 6, 14, 16),
+                Background = new SolidColorBrush(Color.FromArgb(220, 15, 23, 42)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(18, 9, 18, 9),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(16, 7, 16, 7),
                 Effect = new DropShadowEffect
                 {
-                    BlurRadius = 16,
-                    ShadowDepth = 4,
+                    BlurRadius = 14,
+                    ShadowDepth = 3,
                     Opacity = 0.45,
                     Color = Colors.Black
                 },
                 Child = new System.Windows.Controls.TextBlock
                 {
                     Text = message,
-                    FontSize = 13,
+                    FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = Brushes.White
+                    Foreground = Brushes.White,
+                    TextWrapping = TextWrapping.NoWrap,
+                    VerticalAlignment = VerticalAlignment.Center
                 }
             };
 
             var hintWin = new Window
             {
+                Style = null,
                 WindowStyle = WindowStyle.None,
                 AllowsTransparency = true,
                 Background = Brushes.Transparent,
@@ -509,6 +515,11 @@ public partial class MainWindow
                 IsHitTestVisible = false,
                 Topmost = true,
                 Opacity = 0,
+                MinWidth = 0,
+                MinHeight = 0,
+                MaxHeight = 64,
+                Width = double.NaN,
+                Height = double.NaN,
                 WindowStartupLocation = WindowStartupLocation.Manual,
                 ResizeMode = ResizeMode.NoResize,
                 SizeToContent = SizeToContent.WidthAndHeight,
